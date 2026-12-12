@@ -5,7 +5,7 @@
 - ComfyUI 固定於 `ed3df0df89c03f5e3b94059277983993ba68a7f6`，套件使用 ComfyUI 的 requirements 與 PyTorch `2.14.1+cu130`、TorchVision `0.29.1+cu130`。實際安裝清單在 Spark 專用 venv 旁的 `requirements-installed.txt`。[ComfyUI 原始碼](https://github.com/Comfy-Org/ComfyUI/tree/ed3df0df89c03f5e3b94059277983993ba68a7f6)
 - 權重限定 `Comfy-Org/MiniMax-H3` 的 `4b53a35191437de05370da548e59aeabe2a5a09a`。四檔沿用官方 ComfyUI FL2VA 文字到影音模板，為 int8-convrot pruned FL2VA、NVFP4 文字編碼器、int8 視訊 VAE 以及 fp32 音訊 VAE。檔案大小與 SHA-256 固定在 `h3-fetch.py`，快取沿用 Spark 的 Hugging Face hub。[模型版本](https://huggingface.co/Comfy-Org/MiniMax-H3/tree/4b53a35191437de05370da548e59aeabe2a5a09a) [官方模板](https://github.com/Comfy-Org/workflow_templates/blob/122c445307a8af3e48d1e62e95e75b7bfa521ece/templates/video_minimax_h3_t2v.json)
 
-在 Spark 專用目錄備妥 `h3-fetch.py`、`fetch-weights.py`、`h3-install-runtime.sh`、`h3-install-headers.sh` 與 `h3-render.py` 後，可以執行本機預檢。
+在 Spark 專用目錄備妥 `h3-fetch.py`、`fetch-weights.py`、`h3-install-runtime.sh`、`h3-install-headers.sh` 、`h3_media.py` 與 `h3-render.py` 後，可以執行本機預檢。
 
 ```bash
 timeout --kill-after=30s 90m python3 -B h3-fetch.py --hub /home/morris/.cache/huggingface/hub
@@ -15,6 +15,10 @@ python3 -B h3-render.py --check
 ```
 
 安裝程式也接受同一固定版本的官方 codeload 封包與其已核對的 SHA-256 作參數。若主機缺少 Triton 編譯需要的 Python 開發標頭，標頭程式只從已驗證的 Ubuntu 套件來源擷取現役 Python 的同版本標頭到私有目錄。`--check` 使用 CPU 驗證權重及完整 ComfyUI 圖。生成器部署於 `/home/morris/.local/share/momonong-selfhost/h3-render`，每次由 stdin 接收 `prompt` 及選填 `duration_seconds` 的 JSON，透過 `--output` 將影音寫入新的絕對 MP4 路徑。服務呼叫前須持有 Spark 推論資源的獨佔鎖。每次啟動獨立的 loopback ComfyUI，啟用離線模式、停用自訂節點及提示詞中繼資料，結束後關閉程序。輸出為 512×288、24 fps、H.264 視訊及 AAC 音訊。
+
+## 引導素材
+
+將 `h3_media.py` 與 renderer、worker 一起安裝至私有服務目錄。圖像使用原生 FL2VA 的 `first_frame`。短片由 `MiniMaxH3AddGuide` 在第 0 幀接入 22 幀連續畫面，音訊由同一節點和 audio VAE 接入。素材先解碼為固定大小的 RGB24 或有界 PCM，再進入私有暫存目錄，工作結束時一併清理。傳輸欄位見[家用模型 API](../../../docs/home-inference.md)。服務帳號保留 `selfhost-h3.service`，HP 使用影片 tunnel。
 
 ## 2026-12-12 自訂片長
 

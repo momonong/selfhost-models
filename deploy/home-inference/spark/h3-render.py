@@ -14,6 +14,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import wave
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from h3_media import AUDIO_RATE, MAX_VIDEO_REQUEST, decode_guide
 
 
 RUNTIME = Path.home() / '.local/share/momonong-selfhost/h3/runtime'
@@ -35,11 +39,11 @@ class RenderError(Exception):
 
 
 def read_request(stream):
-    raw = stream.read(16385)
-    if len(raw) > 16384:
+    raw = stream.read(MAX_VIDEO_REQUEST + 1)
+    if len(raw) > MAX_VIDEO_REQUEST:
         raise RenderError('input exceeds the request limit')
     payload = json.loads(raw)
-    if not isinstance(payload, dict) or set(payload) - {'prompt', 'duration_seconds'} or not isinstance(payload.get('prompt'), str):
+    if not isinstance(payload, dict) or set(payload) - {'prompt', 'duration_seconds', 'guide'} or not isinstance(payload.get('prompt'), str):
         raise RenderError('expected a JSON object containing a prompt')
     prompt = payload['prompt'].strip()
     if not prompt or len(prompt) > MAX_PROMPT or '\0' in prompt:
@@ -47,7 +51,7 @@ def read_request(stream):
     seconds = payload.get('duration_seconds', 10)
     if type(seconds) is not int or not 2 <= seconds <= 15:
         raise RenderError('duration_seconds must be an integer from 2 to 15')
-    return prompt, seconds
+    return prompt, seconds, payload.get("guide")
 
 
 def native_frames(seconds):
@@ -55,7 +59,7 @@ def native_frames(seconds):
     return 5 + 17 * ((seconds * FPS - 5 + 16) // 17)
 
 
-def workflow(prompt, seconds):
+def workflow(prompt, seconds, kind=None):
     descriptions = ('integrated_multimodal_description:', 'overall_soundscape:', 'non_diegetic_music:')
     if not all(field in prompt for field in descriptions):
         prompt = (f'{descriptions[0]} {prompt}\n'
@@ -66,7 +70,7 @@ def workflow(prompt, seconds):
         return {'class_type': class_type, 'inputs': inputs}
 
     # The fixed text-to-video path of the official ComfyUI FL2VA template, without its optional LoRA.
-    return {
+    graph = {
         '1': node('UNETLoader', unet_name=UNET, weight_dtype='default'),
         '2': node('CLIPLoader', clip_name=CLIP, type='minimax', device='default'),
         '3': node('VAELoader', vae_name=VIDEO_VAE),
@@ -85,6 +89,40 @@ def workflow(prompt, seconds):
         '14': node('SaveVideo', video=['13', 0], filename_prefix='h3', format='mp4',
                    **{'format.codec': 'h264'}),
     }
+
+
+    if kind == 'image':
+        graph['15'] = node('LoadImage', image='guide.png')
+        graph['5']['inputs']['first_frame'] = ['15', 0]
+    elif kind in ('video', 'audio'):
+        inputs = {'positive': ['5', 0], 'latent': ['5', 1], 'frame_idx': 0}
+        if kind == 'video':
+            graph['15'] = node('LoadVideo', file='guide.mp4')
+            graph['16'] = node('GetVideoComponents', video=['15', 0])
+            inputs.update(vae=['3', 0], image=['16', 0])
+        else:
+            graph['15'] = node('LoadAudio', audio='guide.wav')
+            inputs.update(audio_vae=['4', 0], audio=['15', 0])
+        graph['17'] = node('MiniMaxH3AddGuide', **inputs)
+        graph['7']['inputs']['conditioning'] = ['17', 0]
+    return graph
+
+
+def write_guide(directory, guide, seconds):
+    raw = decode_guide(guide, seconds)
+    kind = guide['kind']
+    if kind == 'audio':
+        with wave.open(str(directory / 'guide.wav'), 'wb') as audio:
+            audio.setparams((1, 2, AUDIO_RATE, 0, 'NONE', ''))
+            audio.writeframes(raw)
+    else:
+        image = kind == 'image'
+        target = directory / ('guide.png' if image else 'guide.mp4')
+        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-n', '-f', 'rawvideo',
+                        '-pixel_format', 'rgb24', '-video_size', '512x288' if image else '160x90',
+                        '-framerate', '24', '-i', 'pipe:0', '-frames:v', '1' if image else '22',
+                        '-threads', '1', target], input=raw, capture_output=True, timeout=20, check=True)
+    return kind
 
 
 def request(port, path, payload=None):
@@ -151,8 +189,8 @@ def server(work, *, cpu):
                     worker.wait()
 
 
-def generate(port, worker, prompt, seconds):
-    status, submitted = request(port, '/prompt', {'prompt': workflow(prompt, seconds)})
+def generate(port, worker, prompt, seconds, kind=None):
+    status, submitted = request(port, '/prompt', {'prompt': workflow(prompt, seconds, kind)})
     if status != 200:
         bad_nodes = submitted.get('node_errors', {})
         indices = ','.join(name for name in bad_nodes if re.fullmatch(r'[0-9]{1,3}', name))
@@ -226,7 +264,7 @@ def main():
         if args.output is not None:
             if not args.output.is_absolute() or args.output.suffix != '.mp4' or args.output.exists() or args.output.is_symlink():
                 raise RenderError('output must be a new, absolute .mp4 path')
-            prompt, seconds = read_request(sys.stdin.buffer)
+            prompt, seconds, guide = read_request(sys.stdin.buffer)
         if not (COMFY / 'main.py').is_file() or not PYTHON.is_file() or not WEIGHTS.is_dir():
             raise RenderError('the pinned runtime and weights must be installed')
         for kind, name in (('diffusion_models', UNET), ('text_encoders', CLIP), ('vae', VIDEO_VAE), ('vae', AUDIO_VAE)):
@@ -239,12 +277,13 @@ def main():
                 (work / item).mkdir()
             (work / 'models.yaml').write_text(json.dumps({'h3': {'base_path': str(WEIGHTS),
                 'diffusion_models': 'diffusion_models', 'text_encoders': 'text_encoders', 'vae': 'vae'}}))
+            kind = write_guide(work / 'input', guide, seconds) if not args.check and guide is not None else None
             with server(work, cpu=args.check) as (port, worker):
                 if args.check:
                     validate_graph(port)
                     print('Pinned H3 files and all 14 local graph nodes passed CPU validation.')
                     return
-                generate(port, worker, prompt, seconds)
+                generate(port, worker, prompt, seconds, kind)
             videos = list((work / 'output').glob('h3_*.mp4'))
             if len(videos) != 1 or not videos[0].is_file():
                 raise RenderError('local generation did not leave exactly one MP4')

@@ -1,7 +1,5 @@
 [Unit]
 Description=Selfhost MiniMax H3 private video worker
-After=selfhost-spark.service
-Wants=selfhost-spark.service
 
 [Service]
 ExecStart=/usr/bin/python3 -IB %h/.local/share/momonong-selfhost/h3-service.py

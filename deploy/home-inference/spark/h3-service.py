@@ -16,6 +16,10 @@ import subprocess
 import threading
 import time
 import uuid
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from h3_media import MAX_VIDEO_REQUEST, decode_guide
 
 APP = Path.home() / ".local/share/momonong-selfhost"
 CONFIG = Path.home() / ".config/momonong-selfhost"
@@ -110,6 +114,8 @@ class Jobs:
         with self.connect() as db:
             if db.execute("SELECT 1 FROM jobs WHERE status IN ('queued','in_progress') LIMIT 1").fetchone():
                 return "video"
+        if self.admit is None:
+            return "video_idle"
         # The router's catalog is passive even with no model resident. Never load a model to inspect it.
         try:
             rows = router(self.key, "GET", "/models", timeout=2)["data"]
@@ -155,7 +161,7 @@ class Jobs:
         return result
 
     def create(self, owner, payload):
-        if (not isinstance(payload, dict) or set(payload) - {"duration_seconds"} != {"model", "prompt", "accept_h3_license"}
+        if (not isinstance(payload, dict) or set(payload) - {"duration_seconds", "guide"} != {"model", "prompt", "accept_h3_license"}
                 or payload["model"] != MODEL or payload["accept_h3_license"] is not True
                 or not isinstance(payload["prompt"], str) or not 1 <= len(payload["prompt"].strip()) <= MAX_PROMPT
                 or len(payload["prompt"]) > MAX_PROMPT):
@@ -163,6 +169,11 @@ class Jobs:
         seconds = payload.get("duration_seconds", 10)
         if type(seconds) is not int or not 2 <= seconds <= 15:
             raise Failure(400, "invalid_video_request")
+        if "guide" in payload:
+            try:
+                decode_guide(payload["guide"], seconds)
+            except ValueError:
+                raise Failure(400, "invalid_video_request") from None
         if not self.renderer.is_file() or not os.access(self.renderer, os.X_OK):
             raise Failure(503, "video_unavailable")
         lock = self.lock.open("a")
@@ -176,12 +187,13 @@ class Jobs:
                 count = db.execute("SELECT count(*) FROM jobs").fetchone()[0]
                 if count >= 64 or shutil.disk_usage(self.state).free < MAX_VIDEO * 2:
                     raise Failure(503, "video_storage_full")
-            self.admit(self.key)
+            if self.admit:
+                self.admit(self.key)
             job_id = uuid.uuid4().hex
             with self.connect() as db:
                 db.execute("INSERT INTO jobs VALUES (?,?,?,?)", (job_id, owner, "queued", int(time.time())))
             try:
-                threading.Thread(target=self.render, args=(job_id, payload["prompt"], seconds, lock), daemon=True).start()
+                threading.Thread(target=self.render, args=(job_id, payload, seconds, lock), daemon=True).start()
             except RuntimeError:
                 self.update(job_id, "failed")
                 raise
@@ -194,17 +206,21 @@ class Jobs:
         with self.connect() as db:
             db.execute("UPDATE jobs SET status=? WHERE id=?", (status, job_id))
 
-    def render(self, job_id, prompt, seconds, lock):
+    def render(self, job_id, payload, seconds, lock):
         start = time.monotonic()
         partial = self.path(job_id, partial=True)
         try:
             self.update(job_id, "in_progress")
-            self.prepare(self.key)
+            if self.prepare:
+                self.prepare(self.key)
+            request = {"prompt": payload["prompt"], "duration_seconds": seconds}
+            if "guide" in payload:
+                request["guide"] = payload["guide"]
             with subprocess.Popen([self.renderer, "--output", partial], stdin=subprocess.PIPE,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                   start_new_session=True) as process:
                 try:
-                    process.communicate(json.dumps({"prompt": prompt, "duration_seconds": seconds}).encode(), timeout=3600)
+                    process.communicate(json.dumps(request).encode(), timeout=3600)
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
@@ -288,8 +304,8 @@ class Handler(BaseHTTPRequestHandler):
             owner = owners[0]
             if self.path == "/videos" and self.command == "POST":
                 lengths = self.headers.get_all("Content-Length", [])
-                if (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,5}", lengths[0])
-                        or self.headers.get("Transfer-Encoding") or int(lengths[0]) > 32768):
+                if (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,7}", lengths[0])
+                        or self.headers.get("Transfer-Encoding") or int(lengths[0]) > MAX_VIDEO_REQUEST):
                     raise Failure(400, "invalid_body")
                 try:
                     raw = json.loads(self.rfile.read(int(lengths[0])))
@@ -344,7 +360,7 @@ def main():
     key = (CONFIG / "spark.key").read_text().strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", key):
         raise SystemExit("Invalid worker credential")
-    jobs = Jobs(STATE, APP / "h3-render", CONFIG / "accelerator.lock", key)
+    jobs = Jobs(STATE, APP / "h3-render", CONFIG / "accelerator.lock", key, prepare=None, admit=None)
     with ThreadingHTTPServer(("127.0.0.1", 18605), Handler) as server:
         server.jobs = jobs
         def housekeeping():
