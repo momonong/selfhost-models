@@ -125,6 +125,8 @@ def main():
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("doctor")
     sub.add_parser("list")
+    home = sub.add_parser("home-api", help="serve the home Qwen, Spark chat and video API on loopback")
+    home.add_argument("--config", type=Path, required=True)
     for command in ("inspect", "fetch", "register", "serve"):
         s = sub.add_parser(command)
         s.add_argument("repo")
@@ -149,8 +151,12 @@ def main():
     from .scheduler_schema import SchedulerError
     scheduler_cli.add_parser(sub)
     args = p.parse_args()
-    assets = Assets(args.state.resolve(), args.model_root)
     try:
+        if args.command == "home-api":
+            from .home_api import serve as serve_home_api
+            serve_home_api(args.config)
+            return 0
+        assets = Assets(args.state.resolve(), args.model_root)
         if args.command == "scheduler":
             return scheduler_cli.main(args)
         if args.command == "doctor":

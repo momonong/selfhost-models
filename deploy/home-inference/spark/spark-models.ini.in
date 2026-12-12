@@ -1,0 +1,11 @@
+version = 1
+
+[*]
+ctx-size = 8192
+parallel = 1
+n-gpu-layers = 99
+no-mmproj = true
+reasoning = off
+
+[deepseek-v4-flash]
+model = @HF_HUB@/models--ggml-org--DeepSeek-V4-Flash-GGUF/snapshots/88782195bf893ff2d6a28902ea36a96ba708e2fb/DeepSeek-V4-Flash-Q2_K_S-00001-of-00002.gguf

@@ -1,0 +1,31 @@
+[Unit]
+Description=Self-host Models Qwen4 on the desktop GPU
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=exec
+UMask=0077
+NoNewPrivileges=yes
+Environment=CUDA_VISIBLE_DEVICES=0
+Environment=HF_HUB_OFFLINE=1
+Environment="LD_LIBRARY_PATH=%h/.local/share/selfhost-models/qwen4/llama-b12973:%h/.local/share/selfhost-models/qwen4/cudart-llama-b12973-bin-ubuntu-cuda-12.8-x64"
+ExecStartPre=/usr/bin/python3 -IB -c "import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('127.0.0.1', 18591)); s.close()"
+ExecStart=%h/.local/share/selfhost-models/qwen4/llama-b12973/llama-server \
+    --model %h/models/selfhost-models/managed/unsloth--Qwen4-35B-A3B-GGUF/252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
+    --no-mmproj --alias Qwen/Qwen4-35B-A3B --host 127.0.0.1 --port 18591 \
+    --api-key-file %h/.config/selfhost-models/qwen4/consumer.key \
+    --api-key-file %h/.config/selfhost-models/qwen4/gateway.key \
+    --no-webui --ctx-size 32768 --parallel 1 --threads 6 --threads-batch 6 --device CUDA0 \
+    --fit off --n-gpu-layers 39 --lazy-mode auto --reasoning off --reasoning-effort off \
+    --n-predict 8192 --sleep-idle-seconds 120 --log-disable
+ExecStartPost=/usr/bin/curl --noproxy "*" --fail --silent --output /dev/null --max-time 2 --retry 75 --retry-all-errors --retry-max-time 75 --retry-delay 1 http://127.0.0.1:18591/health
+Restart=on-failure
+RestartSec=8
+TimeoutStartSec=90
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=default.target
+Alias=notes-qwen4.service
