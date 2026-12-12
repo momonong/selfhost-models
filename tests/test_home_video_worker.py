@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import Mock, patch
 
 if sys.platform != "linux":
     raise unittest.SkipTest("The Spark worker requires Linux file locks.")
@@ -19,6 +20,27 @@ Jobs, Failure, byte_range = (api[name] for name in ("Jobs", "Failure", "byte_ran
 
 
 class H3Jobs(unittest.TestCase):
+    def test_machine_state_reads_only_catalog_and_hides_job_details(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jobs = Jobs(root, root / "renderer", root / "lock", "test")
+            router = Mock()
+            with patch.dict(Jobs.machine_state.__globals__, router=router):
+                for value, expected in (("loaded", "ready"), ("loading", "loading"),
+                                        ("unloaded", "unloaded"), ("sleeping", "sleeping"),
+                                        ("unexpected", "unknown")):
+                    state = {"value": value}
+                    router.return_value = {"data": [{"id": "deepseek-v4-flash", "status": state}]}
+                    self.assertEqual(jobs.machine_state(), expected)
+                    router.assert_called_with("test", "GET", "/models", timeout=2)
+                state["failed"] = True
+                self.assertEqual(jobs.machine_state(), "load_failed")
+                with jobs.connect() as db:
+                    db.execute("INSERT INTO jobs VALUES ('test-job','test-owner','queued',0)")
+                router.reset_mock()
+                self.assertEqual(jobs.machine_state(), "video")
+                router.assert_not_called()
+
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg tools")
     def test_authentication_scope_rendering_and_shared_lock(self):
         with tempfile.TemporaryDirectory() as tmp:

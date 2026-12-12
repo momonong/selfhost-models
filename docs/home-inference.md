@@ -26,6 +26,8 @@ uv run --locked modelctl home-api --config /path/to/home-api.json
 | `GET /v1/videos/{id}` | 用提交者身分查工作狀態 |
 | `GET /v1/videos/{id}/content` | 讀取完成的 MP4，支援單一 Range 段 |
 
+工作台登入後由網頁服務在私有路徑查詢 `GET /v1/workbench/state`。僅授權帶成員身分的 `web-portal`。4090 狀態取自不喚醒權重的 `GET /props`；Spark 影片服務查詢是否有執行中的工作，否則讀取 router 的 `GET /models`。狀態只回傳列舉值；網頁查詢不觸發載入或推論。共用層另外標出正在處理文字請求、章節借用與未確認狀態。
+
 每個程式有自己的 bearer，瀏覽器登入由網頁入口處理。選用網頁入口時，在 clients 配置保留名稱 `web-portal` 的獨立憑證。只有這個身分能在私有 `/v1` 路徑用 `X-Selfhost-Member` 提供已驗證、經 UTF-8 百分比編碼的成員代號。網頁無法取得該憑證。正式網站既有機器路徑以 `/selfhost/v1` 開頭。比較兩份答案時，對同一個提示各送一個指定模型的請求，每個請求用不同的 `Idempotency-Key`。收到了 `503 model_loading`、`dispatched: false` 和 `Retry-After` 才依該時間有界重試原請求。結果不明時保留原請求識別，不自動重送或改用其他模型。
 
 ```json
