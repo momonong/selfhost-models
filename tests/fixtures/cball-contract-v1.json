@@ -1,0 +1,56 @@
+{
+  "model": "fixture-all19",
+  "model_version": "13ce55179438d88bc1c01e620e7b1647571db736b85c461d06c0c1b3de09d80f",
+  "manifest_ascii": "cball-asr-fixture-v1",
+  "runtime_id": "fixture-native-1",
+  "backend": "all19_hf",
+  "ready": true,
+  "capabilities": {
+    "transcription": true,
+    "der_segments": true,
+    "native_sentences": true,
+    "segment_suggestions": true
+  },
+  "audio": {
+    "rate_hz": 16000,
+    "channels": 1,
+    "sample_width_bytes": 2,
+    "duration_seconds": 2,
+    "wav_bytes": 64044
+  },
+  "suggestion": {
+    "audio_offset_sec": 12,
+    "start_sec": 12.25,
+    "end_sec": 13.5,
+    "text": "OK"
+  },
+  "outside_clip": {
+    "audio_offset_sec": 12,
+    "start_sec": 12.25,
+    "end_sec": 14.25,
+    "error": "segment_out_of_bounds",
+    "status": 422
+  },
+  "der": [
+    {
+      "start": 0,
+      "end": 2,
+      "speaker": "Adult"
+    }
+  ],
+  "sentences": [
+    {
+      "start": 0.1,
+      "end": 0.8,
+      "speaker": "Adult",
+      "text": "one"
+    },
+    {
+      "start": 1,
+      "end": 1.75,
+      "speaker": "Adult",
+      "text": "two",
+      "review_state": "pending"
+    }
+  ]
+}

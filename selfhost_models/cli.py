@@ -127,6 +127,8 @@ def main():
     sub.add_parser("list")
     home = sub.add_parser("home-api", help="serve the home Qwen, Spark chat and video API on loopback")
     home.add_argument("--config", type=Path, required=True)
+    lab = sub.add_parser("cball-api", help="serve the CBALL version-pinned model gateway on loopback")
+    lab.add_argument("--config", type=Path, required=True)
     for command in ("inspect", "fetch", "register", "serve"):
         s = sub.add_parser(command)
         s.add_argument("repo")
@@ -152,6 +154,10 @@ def main():
     scheduler_cli.add_parser(sub)
     args = p.parse_args()
     try:
+        if args.command == "cball-api":
+            from .cball import serve as serve_cball
+            serve_cball(args.config)
+            return 0
         if args.command == "home-api":
             from .home_api import serve as serve_home_api
             serve_home_api(args.config)

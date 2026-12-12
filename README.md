@@ -1,5 +1,7 @@
 # selfhost-models
 
+`cball` 是實驗室的長期分支。模型供應端、管理工作台、合成驗收及新增部署方式見 [CBALL 接入契約](docs/cball.md)。實驗室配置在本分支維護。
+
 來源與 Python package 版本為 **0.3.0rc4**，國網文件入口已對齊新版 Codex instructions，見 [rc4 版本紀錄](docs/releases/0.3.0rc4.md)。[rc3 跨專案指南紀錄](docs/releases/0.3.0rc3.md)、[rc2 歷史紀錄](docs/releases/0.3.0rc2.md) 與既有控制端／多 worker 候選 images 的 [0.3.0rc1 發布紀錄](docs/releases/0.3.0rc1.md) 保留；本輪不發布或重標 images，既有 0.2.0／latest 保持不變。
 
 共用模型推論與 Docker 部署管理。提供固定 HF revision 的模型管理、vLLM 與 Transformers serving，業務 prompt、工具執行與產品規則留在各產品。

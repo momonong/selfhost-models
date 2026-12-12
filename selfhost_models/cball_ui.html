@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CBALL 模型工作台</title>
+<style>
+:root{font-family:"Source Sans 3",system-ui,sans-serif;color:#182e39;background:#f2f5f5}
+main{max-width:52rem;margin:4vh auto;padding:1.5rem}
+section{background:white;border:1px solid #bfcfd2;border-radius:.6rem;padding:1.2rem;margin:1rem 0}
+h1,h2{margin:.3rem 0 1rem}label{display:block;margin:.7rem 0}
+input,select,textarea,button{font:inherit;padding:.55rem;border:1px solid #9aabad;border-radius:.35rem}
+textarea,select{width:100%;box-sizing:border-box}button{background:#185465;color:white;cursor:pointer;margin:.25rem .3rem .25rem 0}
+button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<main><h1>CBALL 模型工作台</h1>
+<section><h2>部署目錄</h2><label>專案 Bearer <input id="token" type="password" autocomplete="off"></label>
+<button id="load">讀取目錄</button><label>模型與固定版本<select id="models"></select></label>
+<pre id="info"></pre><button id="use">複製「使用模型」</button><button id="add">複製「新增模型」</button></section>
+<section><h2>測試推論</h2><label>操作<select id="operation"></select></label>
+<label id="promptLabel">訊息<textarea id="prompt" rows="3"></textarea></label>
+<div id="audioFields" hidden><label>測試 WAV，16 kHz 單聲道 PCM16，最長 30 秒 <input id="audio" type="file" accept=".wav"></label>
+<label id="derLabel">DER 分段 JSON<textarea id="der" rows="2">[{"start":0,"end":1,"speaker":"Adult"}]</textarea></label>
+<div id="interval"><label>原檔起點秒數 <input id="start" type="number" value="0" step="any"></label>
+<label>原檔終點秒數 <input id="end" type="number" value="1" step="any"></label>
+<label>上傳檔起點秒數 <input id="offset" type="number" value="0" step="any"></label></div></div>
+<button id="run">執行測試</button><pre id="out" role="status"></pre></section></main>
+<script>
+const el=id=>document.getElementById(id), base='/selfhost/v1';
+let catalog=[];
+const current=()=>catalog[el('models').selectedIndex];
+const labels={'chat/completions':'文字對話','audio/transcriptions':'檔案轉錄','audio/segment-suggestions':'單段建議'};
+const cap=['chat','transcription','segment_suggestions'];
+async function call(route, body){
+  const headers={Authorization:'Bearer '+el('token').value};
+  if(typeof body==='string')headers['Content-Type']='application/json';
+  const response=await fetch(base+'/'+route,{method:body?'POST':'GET',headers,body,redirect:'error',cache:'no-store'});
+  const data=await response.json();
+  if(!response.ok)throw Error(response.status+' '+(data.error?.code||'request_failed'));
+  return data;
+}
+function update(){
+  const model=current(), op=el('operation').value;
+  el('use').disabled=!model;el('run').disabled=!op||model?.ready!==true;
+  el('promptLabel').hidden=op!=='chat/completions';el('audioFields').hidden=!op||op==='chat/completions';
+  el('derLabel').hidden=op!=='audio/transcriptions'||!model?.capabilities.der_segments;
+  el('interval').hidden=op!=='audio/segment-suggestions';
+}
+function selectModel(){
+  const m=current();
+  el('info').textContent=m?JSON.stringify(m,null,2):'沒有可選的部署';
+  el('operation').replaceChildren();
+  Object.entries(labels).forEach(([route,label],i)=>{if(m?.capabilities[cap[i]])el('operation').add(new Option(label,route))});
+  update();
+}
+function showError(e){el('out').textContent=e.message}
+function clearCatalog(){catalog=[];el('models').replaceChildren();selectModel();el('out').textContent=''}
+el('token').oninput=clearCatalog;
+el('load').onclick=async()=>{clearCatalog();try{catalog=(await call('models')).data;
+  catalog.forEach((m,i)=>el('models').add(new Option(m.id+' · '+m.model_version,i)));selectModel()}catch(e){showError(e)}};
+el('models').onchange=selectModel;el('operation').onchange=update;
+el('run').onclick=async()=>{const m=current(),op=el('operation').value;el('run').disabled=true;
+  try{let body;if(op==='chat/completions')body=JSON.stringify({model:m.id,model_version:m.model_version,messages:[{role:'user',content:el('prompt').value}]});
+  else{body=new FormData();const f=el('audio').files[0];if(!f)throw Error('請選擇測試音檔');
+    for(const [k,v] of Object.entries({model:m.id,model_version:m.model_version,expected_runtime_id:m.runtime_id}))body.set(k,v);
+    body.set('file',new Blob([f],{type:'audio/wav'}),'audio.wav');
+    if(op==='audio/transcriptions'){body.set('response_format','verbose_json');if(m.capabilities.der_segments){body.set('segments',el('der').value);body.set('segment_mode','native_sentences')}}
+    else{body.set('start_sec',el('start').value);body.set('end_sec',el('end').value);body.set('audio_offset_sec',el('offset').value)}}
+  el('out').textContent=JSON.stringify(await call(op,body),null,2)}catch(e){showError(e)}finally{update()}};
+async function copy(text){try{await navigator.clipboard.writeText(text);el('out').textContent='已複製'}catch{el('out').textContent=text}}
+el('use').onclick=()=>{const m=current(), lines=[
+  'API base '+base+'；後端從專案 secret 取得 Authorization: Bearer。GET /models 核對 id、model_version、runtime_id、能力及 ready=true。',
+  '每次 POST 傳 model=id 和 model_version。回應須核對相同身分。'];
+  if(m.capabilities.chat)lines.push('POST /chat/completions 傳 JSON messages（role、content）。文字取 choices[0].message.content。');
+  if(m.capabilities.transcription)lines.push('POST /audio/transcriptions 傳 multipart：file=audio.wav（16kHz、mono PCM16、≤30秒）、expected_runtime_id、response_format=verbose_json。回傳 segments，核對 runtime_id。');
+  if(m.capabilities.native_sentences)lines.push('All19 加 segments（start、end、speaker 的 DER JSON 陣列）與 segment_mode=native_sentences。保留輸出的所有句子、時間、角色與校稿標記。');
+  if(m.capabilities.segment_suggestions)lines.push('POST /audio/segment-suggestions 同樣上傳 WAV 與部署身分，加 start_sec、end_sec、audio_offset_sec（原檔秒數）。text 僅為建議。');
+  lines.push('404 指定版本不存在，409 部署不符，422 音訊或區間錯誤。502 或斷線後結果未知，不自動重送。',JSON.stringify(m,null,2));copy(lines.join('\n'))};
+el('add').onclick=()=>copy('依 selfhost-models 的 cball 分支 docs/cball.md 新增模型。準備已核准唯讀資產與逐檔 SHA-256 manifest，釘選 model_version、runtime_id 和 backend，登錄獨立 worker port、私有 bearer 檔及呼叫端模型授權。以合成資料核對 readiness、執行身分、能力與失敗回應。');
+selectModel();
+</script></html>

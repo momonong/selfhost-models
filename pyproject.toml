@@ -34,4 +34,4 @@ testpaths = ["tests"]
 pythonpath = ["."]
 
 [tool.setuptools.package-data]
-selfhost_models = ["batch_static/*.html", "batch_static/*.js", "batch_static/*.css"]
+selfhost_models = ["batch_static/*.html", "batch_static/*.js", "batch_static/*.css", "cball_ui.html"]
