@@ -1,0 +1,16 @@
+[Unit]
+Description=Selfhost DeepSeek model router
+
+[Service]
+Type=simple
+Environment=HF_HUB_OFFLINE=1
+Environment=LLAMA_CACHE=%h/.cache/momonong-selfhost-router
+ExecStart=%h/.local/share/momonong-selfhost/llama-b13099/build/bin/llama-server --models-preset %h/.config/momonong-selfhost/spark-models.ini --models-max 1 --no-models-autoload --host 127.0.0.1 --port 18602 --api-key-file %h/.config/momonong-selfhost/spark.key --offline --no-webui --no-slots --no-agent --log-disable
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=120
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

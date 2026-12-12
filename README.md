@@ -4,6 +4,8 @@
 
 共用模型推論與 Docker 部署管理。提供固定 HF revision 的模型管理、vLLM 與 Transformers serving，業務 prompt、工具執行與產品規則留在各產品。
 
+桌機 Qwen4 與 DGX Spark 文字／影片服務的選模、API 與部署入口見[家用模型 API](docs/home-inference.md)。
+
 ## 國網個人操作
 
 在其他研究 repo 開 Codex，先看 [跨專案國網參考指南與可貼指示詞](docs/nchc-codex.md)：本 repo 唯讀參考，研究程式／job／收據留在研究 repo，先完成離線準備，再分段授權真機 preflight、短研究 smoke 與訓練。實驗室更新方式亦見該指南；文件不依賴本機 Python／uv 或聊天歷史。

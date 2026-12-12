@@ -1,5 +1,7 @@
 # Client 接入指南
 
+桌機 Qwen4、Spark DeepSeek 和 H3 影片使用[家用模型 API 契約](home-inference.md)，可選擇指定模型與查詢影片工作。
+
 若服務擁有者明確提供 managed scheduler endpoint，durable jobs／catalog／WAV
 成果用法見[單機排程指南](scheduler.md)。此模式的 API／controller／SQLite 在同機
 Linux 或 WSL，Windows 只透過 HTTP；公開 key 與 worker key 分開。先依本頁檢查

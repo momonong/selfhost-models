@@ -1,0 +1,28 @@
+{
+  "listen_port": 18601,
+  "clients": {
+    "integration": "/etc/selfhost-models/home-api/integration.key",
+    "notes": "/etc/selfhost-models/home-api/notes-client.key"
+  },
+  "client_models": {
+    "notes": ["qwen4-35b-a3b"]
+  },
+  "qwen": {
+    "port": 18604,
+    "model": "Qwen/Qwen4-35B-A3B",
+    "token_file": "/etc/selfhost-models/home-api/qwen.key"
+  },
+  "spark": {
+    "port": 18603,
+    "models": {
+      "deepseek-v4-flash": "deepseek-v4-flash"
+    },
+    "token_file": "/etc/selfhost-models/home-api/spark.key"
+  },
+  "video": {
+    "port": 18606,
+    "owner_key_file": "/var/lib/selfhost-models/home-api/video-owner.key"
+  },
+  "upstream_timeout_seconds": 85,
+  "control_timeout_seconds": 10
+}
