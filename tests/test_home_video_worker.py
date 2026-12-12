@@ -90,9 +90,9 @@ class H3Jobs(unittest.TestCase):
         render = runpy.run_path(str(Path(__file__).resolve().parents[1] / "deploy/home-inference/spark/h3-render.py"))
         def request(**fields):
             return render["read_request"](io.BytesIO(json.dumps({"prompt": "clouds", **fields}).encode()))
-        self.assertEqual(request(), ("clouds", 10))
+        self.assertEqual(request(), ("clouds", 10, None))
         for duration in range(2, 16):
-            prompt, seconds = request(duration_seconds=duration)
+            prompt, seconds, _ = request(duration_seconds=duration)
             length = render["workflow"](prompt, seconds)["5"]["inputs"]["length"]
             self.assertEqual((length-5) % 17, 0)
             self.assertIn(length - duration * 24, range(17))

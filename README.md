@@ -4,7 +4,7 @@
 
 共用模型推論與 Docker 部署管理。提供固定 HF revision 的模型管理、vLLM 與 Transformers serving，業務 prompt、工具執行與產品規則留在各產品。
 
-桌機 Qwen4 與 DGX Spark 文字／影片服務的選模、API 與部署入口見[家用模型 API](docs/home-inference.md)。
+桌機 Qwen4 文字問答與 DGX Spark 影片服務的選模、API 與部署入口見[家用模型 API](docs/home-inference.md)。
 
 ## 國網個人操作
 

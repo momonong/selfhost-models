@@ -14,9 +14,7 @@
   },
   "spark": {
     "port": 18603,
-    "models": {
-      "deepseek-v4-flash": "deepseek-v4-flash"
-    },
+    "models": {},
     "token_file": "/etc/selfhost-models/home-api/spark.key"
   },
   "video": {

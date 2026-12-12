@@ -14,6 +14,7 @@ import select
 import socket
 import stat
 import struct
+import sys
 import tempfile
 import threading
 import time
@@ -22,6 +23,10 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from selfhost_models.h3_media import MAX_VIDEO_REQUEST, decode_guide
 
 LOOPBACK = "127.0.0.1"
 MODELS_PATH = "/v1/models"
@@ -271,7 +276,7 @@ class Config:
                 raise ValueError("Invalid Qwen settings.")
             if set(spark_config) != {"port", "token_file", "models"}:
                 raise ValueError("Invalid Spark settings.")
-            if not isinstance(spark_config["models"], dict) or spark_config["models"].keys() != {DEEPSEEK}:
+            if not isinstance(spark_config["models"], dict) or set(spark_config["models"]) - {DEEPSEEK}:
                 raise ValueError("Configure the DeepSeek Spark model ID.")
             models = {QWEN: model_id(qwen_config["model"])}
             models.update({alias: model_id(value) for alias, value in spark_config["models"].items()})
@@ -292,11 +297,11 @@ class Config:
                 raise ValueError("Model grants must belong to configured clients.")
             policies = {}
             for name in clients:
-                defaults = (*PUBLIC_MODELS, VIDEO_MODEL)
+                defaults = (*models, VIDEO_MODEL)
                 if "client_models" in raw and name not in ("integration", PORTAL_CLIENT, "demo") and name not in grants:
                     raise ValueError("Configure explicit model grants for the application.")
                 names = grants.get(name, list(defaults))
-                supported = {*PUBLIC_MODELS, VIDEO_MODEL}
+                supported = set(defaults)
                 if name == KNOWLEDGE_CLIENT and names != [QWEN]:
                     raise ValueError("Knowledge Hub requires an explicit Qwen-only grant.")
                 if not isinstance(names, list) or not names or any(
@@ -1009,7 +1014,7 @@ class GatewayServer(BoundedServer):
             try:
                 body = self.video.upstream.request("GET", "/machine-state", 4)
                 state = body.get("state") if isinstance(body, dict) else None
-                if state in ("video", "ready", "loading", "unloaded", "sleeping", "load_failed"):
+                if state in ("video", "video_idle", "ready", "loading", "unloaded", "sleeping", "load_failed"):
                     return state
             except (TransportError, ApiError, ValueError):
                 pass
@@ -1019,7 +1024,8 @@ class GatewayServer(BoundedServer):
         # Coalesce probes across tabs. Dispatch activity comes from this process, even on cache hits.
         with self.state_lock:
             if time.monotonic() >= self.state_until:
-                self.worker_states = {QWEN: self.observe_qwen(), DEEPSEEK: self.observe_spark()}
+                spark_model = DEEPSEEK if DEEPSEEK in self.spark.config.model_ids else VIDEO_MODEL
+                self.worker_states = {QWEN: self.observe_qwen(), spark_model: self.observe_spark()}
                 self.state_until = time.monotonic() + 5
             states = {name: state for name, state in self.worker_states.items() if name in allowed}
         for name, backend in ((QWEN, self.qwen), (DEEPSEEK, self.spark)):
@@ -1201,7 +1207,8 @@ class GatewayHandler(LocalHandler):
                 self.reply(200, {"machines": self.server.machine_states(allowed)})
                 return
             borrowing = caller == self.server.spark.config.borrow_client
-            if borrowing and not self.path.startswith("/v1/"):
+            chapters = caller == "notes-chapters" and not borrowing
+            if (borrowing or chapters) and not self.path.startswith("/v1/"):
                 raise forbidden()
             private_stream = caller == KNOWLEDGE_CLIENT
             if private_stream and not self.path.startswith("/v1/"):
@@ -1223,7 +1230,7 @@ class GatewayHandler(LocalHandler):
                 demo.check()
             try:
                 native_qwen = self.server.qwen.config.model_ids[QWEN] if self.path == CHAT_PATH and isinstance(caller, str) else None
-                limit = 66 * 1024 if borrowing else MAX_BODY
+                limit = 66 * 1024 if borrowing or chapters else MAX_BODY
                 if private_stream:
                     limit = MAX_STREAM_REQUEST
                 raw = self.read_body(limit)
@@ -1231,7 +1238,15 @@ class GatewayHandler(LocalHandler):
                     self.borrow_chat(raw, caller)
                     return
                 structured = None
-                if private_stream:
+                if chapters:
+                    if raw.get("model") != QWEN:
+                        raise forbidden()
+                    if (raw.keys() != {"model", "messages", "max_completion_tokens", "stream"}
+                            or raw["stream"] is not False or type(raw["max_completion_tokens"]) is not int
+                            or raw["max_completion_tokens"] != 1024):
+                        raise ValueError("Invalid chapter request")
+                    alias, maximum, messages = QWEN, 1024, text_messages(raw, 24, 65536)
+                elif private_stream:
                     alias, maximum, messages, structured = knowledge_request(raw)
                 else:
                     alias, maximum, messages = text_request(raw, native_qwen=native_qwen)
@@ -1357,15 +1372,17 @@ class GatewayHandler(LocalHandler):
                 self.reply(200, video.status(owner, job_id))
             return
         try:
-            data = self.read_body()
+            data = self.read_body(MAX_VIDEO_REQUEST)
             if data.get("accept_h3_license") is not True:
                 raise ApiError(400, "license_required", "Set accept_h3_license to true after reviewing the H3 license.")
             prompt = data.get("prompt")
             seconds = data.get("duration_seconds", 10)
-            if (data.keys() - {"duration_seconds"} != {"model", "prompt", "accept_h3_license"}
+            if (data.keys() - {"duration_seconds", "guide"} != {"model", "prompt", "accept_h3_license"}
                     or type(seconds) is not int or not 2 <= seconds <= 15 or data["model"] != VIDEO_MODEL
                     or not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 2000):
                 raise ValueError("invalid video request")
+            if "guide" in data:
+                decode_guide(data["guide"], seconds)
             prompt.encode("utf-8")
         except (ValueError, RecursionError):
             raise ApiError(400, "invalid_request", "Use the documented H3 fields and prompt length.") from None

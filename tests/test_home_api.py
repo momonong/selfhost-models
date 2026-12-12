@@ -1,5 +1,6 @@
 """Contract tests through real loopback HTTP with controlled llama.cpp fixtures."""
 
+import base64
 import contextlib
 from concurrent.futures import ThreadPoolExecutor
 import http.client
@@ -562,6 +563,30 @@ class GatewayContract(unittest.TestCase):
         self.assertEqual([item["id"] for item in body["data"]],
                          ["qwen4-35b-a3b", "deepseek-v4-flash"])
         self.assertEqual(self.qwen.calls + self.spark.calls, [])
+
+    def test_dedicated_spark_grants_and_chapter_model(self):
+        self.settings["spark"]["models"] = {}
+        self.settings["client_models"] = {name: [gateway.QWEN] for name in self.settings["client_models"]}
+        self.settings["clients"]["notes-chapters"] = self.settings["clients"].pop("batch")
+        del self.settings["client_models"]["batch"]
+        self.settings["client_models"]["notes-chapters"] = [gateway.QWEN]
+        self.api = self.run_server(gateway.GatewayServer(gateway.Config.from_dict(self.settings), port=0))
+        self.assertEqual([m["id"] for m in self.request("GET", MODELS)[1]["data"]], [gateway.QWEN])
+        payload = {"model": gateway.QWEN, "messages": [{"role": "user", "content": "x" * 10000}],
+                   "max_completion_tokens": 1024, "stream": False}
+        self.assertEqual(self.request("POST", "/v1/chat/completions", "fixture-client-batch", payload)[0], 200)
+        self.assert_error(self.request("POST", "/selfhost/v1/chat/completions", "fixture-client-batch", payload),
+                          403, "model_forbidden")
+        self.assertEqual(self.spark.calls, [])
+
+    def test_guided_video_reaches_worker_only_with_valid_bounded_media(self):
+        data = base64.b64encode(bytes(512 * 288 * 3)).decode()
+        for guide in (None, {"kind": "image", "data": data[4:]}, {"kind": "file", "data": data},
+                      {"kind": "audio", "data": "!" * 64000}):
+            self.assert_error(self.request("POST", VIDEOS, data=VIDEO_BODY | {"guide": guide}), 400, "invalid_request")
+        self.assertEqual(self.video.calls, [])
+        payload = VIDEO_BODY | {"guide": {"kind": "image", "data": data}}
+        self.assertEqual(self.request("POST", VIDEOS, data=payload)[0], 202)
 
     def test_video_requires_auth_and_explicit_license_before_dispatch(self):
         self.assert_error(self.request("POST", VIDEOS, None, VIDEO_BODY), 401, "unauthorized")
