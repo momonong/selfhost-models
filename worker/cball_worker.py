@@ -1,9 +1,10 @@
 """Private execution adapter for an explicitly provisioned, fixed CBALL runtime."""
 import argparse
-import base64
 import hashlib
 import os
-import tempfile
+import struct
+import threading
+from contextlib import contextmanager
 from importlib.metadata import version
 from pathlib import Path
 
@@ -73,37 +74,34 @@ class ModelEngine:
         rows, _ = self.engine.transcribe(path, language="zh", clip_timestamps=[start, end])
         return " ".join(row.text.strip() for row in rows)
 
-    def run(self, operation, payload):
+    def run(self, operation, payload, path=None):
         if operation == lab.CHAT:
             result = self.engine.create_chat_completion(**payload)
             return {"choices": result["choices"], "object": "chat.completion", "usage": result.get("usage")}
-        raw = base64.b64decode(payload["wav_base64"], validate=True)
-        lab.validate_wav(raw)
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "audio.wav"
-            path.write_bytes(raw)
-            if operation == lab.SUGGEST:
-                start, end, offset = (payload[k] for k in ("start_sec", "end_sec", "audio_offset_sec"))
-                text = self.suggest(str(path), start - offset, end - offset)
-                return {"start_sec": start, "end_sec": end, "text": text}
-            if self.backend == "all19_hf":
-                spans = payload["segments"]
-                if payload.get("segment_mode") == "native_sentences":
-                    rows, _ = self.engine.transcribe(str(path), segments=spans)
-                    return {"segments": rows, "segment_mode": "native_sentences"}
-                result = []
-                for span in spans:
-                    rows, _ = self.engine.transcribe(str(path), segments=[span])
-                    result.append(dict(span, text=" ".join(row["text"] for row in rows)))
-                return {"segments": result}
-            rows, _ = self.engine.transcribe(str(path), language="zh")
-            return {"segments": [{"start": r.start, "end": r.end, "text": r.text} for r in rows]}
+        if operation == lab.SUGGEST:
+            start, end, offset = (payload[k] for k in ("start_sec", "end_sec", "audio_offset_sec"))
+            text = self.suggest(str(path), start - offset, end - offset)
+            return {"start_sec": start, "end_sec": end, "text": text}
+        if self.backend == "all19_hf":
+            spans = payload["segments"]
+            if payload.get("segment_mode") == "native_sentences":
+                rows, _ = self.engine.transcribe(str(path), segments=spans)
+                return {"segments": rows, "segment_mode": "native_sentences"}
+            result = []
+            for span in spans:
+                rows, _ = self.engine.transcribe(str(path), segments=[span])
+                result.append(dict(span, text=" ".join(row["text"] for row in rows)))
+            return {"segments": result}
+        rows, _ = self.engine.transcribe(str(path), language="zh")
+        return {"segments": [{"start": r.start, "end": r.end, "text": r.text} for r in rows]}
+
 
 
 class Worker(home.BoundedServer):
     identify = home.GatewayServer.identify
 
     def __init__(self, port, token_file, binding, engine, active_file):
+        self.audio_slots = threading.BoundedSemaphore(2)
         self.clients = {"gateway": token_file}
         self.binding = binding
         self.engine = engine
@@ -112,14 +110,18 @@ class Worker(home.BoundedServer):
 
     def ready(self):
         parent = self.active_file.parent
-        return parent.is_dir() and os.access(parent, os.W_OK) and not os.path.lexists(self.active_file)
+        spool_available = self.binding.backend == "llama_cpp" or any(
+            not os.path.lexists(p) for p in spool_directories(self.active_file))
+        return (parent.is_dir() and os.access(parent, os.W_OK)
+                and not os.path.lexists(self.active_file) and spool_available)
 
-    def execute(self, request):
+    def execute(self, request, path=None):
         binding = self.binding
         if not binding.matches(request):
             raise lab.error(409, "runtime_id_mismatch")
         operation = request["operation"]
-        if lab.CAPABILITY.get(operation) not in lab.CAPABILITIES[binding.backend]:
+        if ((path is None) != (operation == lab.CHAT) or
+                lab.CAPABILITY.get(operation) not in lab.CAPABILITIES[binding.backend]):
             raise lab.error(400, "unsupported_capability")
         try:
             fd = os.open(self.active_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -129,11 +131,34 @@ class Worker(home.BoundedServer):
         # An uncertain engine failure or process death leaves the slot fenced.
         # A client disconnect does not interrupt the owning execution thread.
         try:
-            result = self.engine.run(operation, request["input"])
+            result = self.engine.run(operation, request["input"], path)
         except Exception:
             raise lab.error(502, "execution_failed", dispatched=True) from None
         self.active_file.unlink()
         return {**result, **binding.identity()}
+
+
+def spool_directories(active_file):
+    return [active_file.with_name(active_file.name + f".audio-{i}") for i in range(2)]
+
+
+@contextmanager
+def worker_spool(active_file):
+    # Fixed private slots also bound residual audio across abnormal process exits.
+    for directory in spool_directories(active_file):
+        try:
+            directory.mkdir(mode=0o700)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise lab.error(429, "upload_slots_full")
+    path = directory / "audio.wav"
+    try:
+        yield path
+    finally:
+        path.unlink(missing_ok=True)
+        directory.rmdir()
 
 
 class WorkerHandler(home.LocalHandler):
@@ -143,7 +168,23 @@ class WorkerHandler(home.LocalHandler):
                 raise lab.error(401, "unauthorized")
             if method == "GET" and self.path == "/ready":
                 b = self.server.binding
-                self.reply(200, {**b.identity(), "backend": b.backend, "ready": self.server.ready()})
+                self.reply(200, {**b.identity(), "backend": b.backend, "ready": self.server.ready(), "audio_wire": lab.audio.WIRE})
+            elif method == "POST" and self.path == "/execute-audio":
+                if self.headers.get_content_type() != lab.audio.WIRE:
+                    raise lab.error(415, "unsupported_media_type")
+                with lab.audio.upload_slot(self.server), worker_spool(self.server.active_file) as path:
+                    with lab.audio.upload_deadline(self):
+                        body = lab.audio.Body(self)
+                        length, = struct.unpack(">I", body.read(4))
+                        if length > lab.audio.MAX_META:
+                            raise lab.error(413, "metadata_too_large")
+                        request = home.json_object(body.read(length))
+                        with path.open("xb") as target:
+                            body.wav(target)
+                        if body.remaining:
+                            raise lab.error(422, "invalid_wav")
+                    result = self.server.execute(request, path)
+                self.reply(200, result)
             elif method == "POST" and self.path == "/execute":
                 request = self.read_body(1600 * 1024)
                 self.ingress.cancel()
@@ -151,7 +192,7 @@ class WorkerHandler(home.LocalHandler):
             else:
                 raise lab.error(404, "not_found")
         except home.ApiError as exc:
-            self.reply(exc.status, exc.body)
+            lab.audio.reply_error(self, exc)
         except (ValueError, KeyError, TypeError):
             self.reply(400, lab.error(400, "invalid_request").body)
         except OSError:

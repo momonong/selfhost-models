@@ -1,0 +1,24 @@
+# Render with the approved gateway / Caddy image references and absolute config directories.
+services:
+  cball-gateway:
+    image: ${CBALL_GATEWAY_IMAGE:?set approved CBALL gateway image with digest}
+    command: ["modelctl", "cball-api", "--config", "/config/gateway.json"]
+    read_only: true
+    volumes:
+      - "${CBALL_CONFIG_DIR:?set config directory}:/config:ro"
+      - "${CBALL_SECRET_DIR:?set private bearer directory}:/run/secrets:ro"
+      - "${CBALL_SPOOL_DIR:?set private disk spool directory}:/spool"
+    environment:
+      TMPDIR: /spool
+    networks: [cball-inference]
+  private-ingress:
+    image: ${CBALL_CADDY_IMAGE:?set approved Caddy image with digest}
+    network_mode: service:cball-gateway
+    entrypoint: ["caddy"]
+    command: ["reverse-proxy", "--from", "http://:8000", "--to", "http://127.0.0.1:18080"]
+    environment:
+      CADDY_ADMIN: "off"
+networks:
+  cball-inference:
+    external: true
+    name: ${CBALL_INFERENCE_NETWORK:-cball-inference}

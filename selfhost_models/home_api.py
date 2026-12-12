@@ -165,7 +165,8 @@ class Upstream:
     token_file: Path
 
     @contextmanager
-    def response(self, method, path, timeout, payload=None, *, before_send=None, owner=None, byte_range=None):
+    def response(self, method, path, timeout, payload=None, *, before_send=None, owner=None, byte_range=None,
+                 body_stream=None, content_length=None, content_type=None):
         try:
             token = read_bearer(self.token_file)
         except (OSError, ValueError):
@@ -181,7 +182,10 @@ class Upstream:
             headers["Range"] = byte_range
         if path.endswith("/content"):
             headers["Accept"] = "video/mp4"
-        body = None
+        body = body_stream
+        if body_stream is not None:
+            headers["Content-Length"] = str(content_length)
+            headers["Content-Type"] = content_type
         if payload is not None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             headers["Content-Type"] = "application/json"
@@ -222,9 +226,9 @@ class Upstream:
             return data if response.status == 200 else None
 
 
-def json_response(response):
-    data = response.read(MAX_UPSTREAM_BODY + 1)
-    if len(data) > MAX_UPSTREAM_BODY or response.length not in (None, 0):
+def json_response(response, *, limit=MAX_UPSTREAM_BODY):
+    data = response.read(limit + 1)
+    if len(data) > limit or response.length not in (None, 0):
         raise TransportError(True, False)
     try:
         return json_object(data)

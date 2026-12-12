@@ -16,7 +16,7 @@ button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <pre id="info"></pre><button id="use">複製「使用模型」</button><button id="add">複製「新增模型」</button></section>
 <section><h2>測試推論</h2><label>操作<select id="operation"></select></label>
 <label id="promptLabel">訊息<textarea id="prompt" rows="3"></textarea></label>
-<div id="audioFields" hidden><label>測試 WAV，16 kHz 單聲道 PCM16，最長 30 秒 <input id="audio" type="file" accept=".wav"></label>
+<div id="audioFields" hidden><label>測試 WAV，16 kHz 單聲道 PCM16 <span id="limits"></span> <input id="audio" type="file" accept=".wav"></label>
 <label id="derLabel">DER 分段 JSON<textarea id="der" rows="2">[{"start":0,"end":1,"speaker":"Adult"}]</textarea></label>
 <div id="interval"><label>原檔起點秒數 <input id="start" type="number" value="0" step="any"></label>
 <label>原檔終點秒數 <input id="end" type="number" value="1" step="any"></label>
@@ -45,6 +45,7 @@ function update(){
 }
 function selectModel(){
   const m=current();
+  el('limits').textContent=m?.max_audio_seconds ? '（最長 '+m.max_audio_seconds+' 秒）' : '';
   el('info').textContent=m?JSON.stringify(m,null,2):'沒有可選的部署';
   el('operation').replaceChildren();
   Object.entries(labels).forEach(([route,label],i)=>{if(m?.capabilities[cap[i]])el('operation').add(new Option(label,route))});
@@ -69,7 +70,7 @@ el('use').onclick=()=>{const m=current(), lines=[
   'API base '+base+'；後端從專案 secret 取得 Authorization: Bearer。GET /models 核對 id、model_version、runtime_id、能力及 ready=true。',
   '每次 POST 傳 model=id 和 model_version。回應須核對相同身分。'];
   if(m.capabilities.chat)lines.push('POST /chat/completions 傳 JSON messages（role、content）。文字取 choices[0].message.content。');
-  if(m.capabilities.transcription)lines.push('POST /audio/transcriptions 傳 multipart：file=audio.wav（16kHz、mono PCM16、≤30秒）、expected_runtime_id、response_format=verbose_json。回傳 segments，核對 runtime_id。');
+  if(m.capabilities.transcription)lines.push('POST /audio/transcriptions 傳 multipart：file=audio.wav（16kHz、mono PCM16）、expected_runtime_id、response_format=verbose_json。依目錄的 max_audio_seconds 與 max_der_spans 預檢。回傳 segments，核對 runtime_id。');
   if(m.capabilities.native_sentences)lines.push('All19 加 segments（start、end、speaker 的 DER JSON 陣列）與 segment_mode=native_sentences。保留輸出的所有句子、時間、角色與校稿標記。');
   if(m.capabilities.segment_suggestions)lines.push('POST /audio/segment-suggestions 同樣上傳 WAV 與部署身分，加 start_sec、end_sec、audio_offset_sec（原檔秒數）。text 僅為建議。');
   lines.push('404 指定版本不存在，409 部署不符，422 音訊或區間錯誤。502 或斷線後結果未知，不自動重送。',JSON.stringify(m,null,2));copy(lines.join('\n'))};

@@ -1,16 +1,15 @@
 """Version-pinned CBALL profile of the loopback gateway."""
-import base64
+import tempfile
+import threading
+from contextlib import ExitStack
 import json
 import math
 import re
 from dataclasses import dataclass
-from email import policy
-from email.parser import BytesParser
 from pathlib import Path
 
 from . import home_api as home
-from .wav import validate_wav
-from .scheduler_schema import SchedulerError
+from . import cball_audio as audio
 
 BASE = "/selfhost/v1/"
 CHAT = "chat/completions"
@@ -53,53 +52,8 @@ class Binding:
         return isinstance(reply, dict) and all(reply.get(k) == v for k, v in self.identity().items())
 
 
-def multipart(handler):
-    headers = handler.headers
-    if headers.get_content_type() != "multipart/form-data" or "Content-Encoding" in headers:
-        raise error(415, "unsupported_media_type")
-    boundary = headers.get_boundary()
-    if not boundary or not re.fullmatch(r"[A-Za-z0-9'()+_,./:=?-]{1,70}", boundary):
-        raise error(400, "invalid_multipart")
-    lengths = headers.get_all("Content-Length", [])
-    if "Transfer-Encoding" in headers or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,9}", lengths[0]):
-        raise error(400, "invalid_framing")
-    length = int(lengths[0])
-    if length > 1200 * 1024:
-        raise error(413, "body_too_large")
-    raw = handler.rfile.read(length)
-    if len(raw) != length:
-        raise error(400, "incomplete_body")
-    prefix = f'Content-Type: multipart/form-data; boundary="{boundary}"\r\n\r\n'.encode("ascii")
-    msg = BytesParser(policy=policy.default).parsebytes(prefix + raw)
-    fields = {}
-    if msg.defects or not msg.is_multipart():
-        raise error(400, "invalid_multipart")
-    for part in msg.iter_parts():
-        name = part.get_param("name", header="content-disposition")
-        if (part.defects or part.is_multipart() or part.get_content_disposition() != "form-data"
-                or name in fields or "Content-Transfer-Encoding" in part or len(fields) >= 10):
-            raise error(400, "invalid_multipart")
-        data = part.get_payload(decode=True)
-        if name == "file":
-            if part.get_content_type() != "audio/wav" or not part.get_filename():
-                raise error(415, "invalid_audio_file")
-            fields[name] = data
-        else:
-            if part.get_filename() is not None or len(data) > 65536 or not name:
-                raise error(400, "invalid_field")
-            fields[name] = data.decode("utf-8")
-    return fields
-
-
-def prepare_audio(route, fields, binding):
-    data = fields.pop("file", None)
-    if not isinstance(data, bytes):
-        raise error(400, "missing_file")
-    try:
-        duration = validate_wav(data)["duration_seconds"]
-    except SchedulerError:
-        raise error(422, "invalid_wav") from None
-    payload = {"wav_base64": base64.b64encode(data).decode("ascii")}
+def prepare_audio(route, fields, binding, duration):
+    payload = {}
     if route == SUGGEST:
         if fields.keys() != {"start_sec", "end_sec", "audio_offset_sec"}:
             raise error(400, "invalid_fields")
@@ -119,7 +73,7 @@ def prepare_audio(route, fields, binding):
         if "der_segments" not in caps:
             raise error(400, "unsupported_der_segments")
         spans = json.loads(fields["segments"])
-        if not isinstance(spans, list) or len(spans) > 512:
+        if not isinstance(spans, list) or len(spans) > audio.MAX_SPANS:
             raise error(422, "invalid_segments")
         for span in spans:
             if (not isinstance(span, dict) or not number(span.get("start")) or not number(span.get("end"))
@@ -162,17 +116,24 @@ class Deployment:
         try:
             probe = self.upstream.request("GET", "/ready", 2)
             return (self.binding.matches(probe) and probe.get("backend") == self.binding.backend
-                    and probe.get("ready") is True)
+                    and probe.get("ready") is True
+                    and (self.binding.backend == "llama_cpp" or probe.get("audio_wire") == audio.WIRE))
         except (home.TransportError, OSError, ValueError):
             return False
 
-    def run(self, route, payload):
+    def run(self, route, payload, wav=None):
         if not self.ready():
             raise error(503, "worker_not_ready")
+        request = {**self.binding.identity(), "operation": route, "input": payload}
+        if wav is None:
+            exchange = self.upstream.response("POST", "/execute", 580, request)
+        else:
+            chunks, length = audio.private_body(request, wav)
+            exchange = self.upstream.response("POST", "/execute-audio", 580, body_stream=chunks,
+                                              content_length=length, content_type=audio.WIRE)
         try:
-            with self.upstream.response("POST", "/execute", 580, {
-                    **self.binding.identity(), "operation": route, "input": payload}) as response:
-                result = home.json_response(response)
+            with exchange as response:
+                result = home.json_response(response, limit=4 * 1024 * 1024 if wav is not None else home.MAX_UPSTREAM_BODY)
                 if response.status != 200:
                     info = (result or {}).get("error")
                     if isinstance(info, dict) and info.get("dispatched") is False and response.status in (409, 429, 503):
@@ -189,6 +150,7 @@ class LabGateway(home.BoundedServer):
     identify = home.GatewayServer.identify
 
     def __init__(self, port, clients, deployments, grants):
+        self.audio_slots = threading.BoundedSemaphore(2)
         self.clients = clients
         self.deployments = {}
         self.grants = grants
@@ -219,37 +181,56 @@ class LabHandler(home.LocalHandler):
             if route == "models" and method == "GET":
                 self.ingress.cancel()
                 records = []
+                upload_available = self.server.audio_slots.acquire(blocking=False)
+                if upload_available:
+                    self.server.audio_slots.release()
                 for dep in self.server.deployments.values():
                     b = dep.binding
                     if b.model in allowed:
+                        asr = "transcription" in CAPABILITIES[b.backend]
                         records.append(dict(id=b.model, model_version=b.model_version, runtime_id=b.runtime_id,
                                             backend=b.backend, capabilities=dict.fromkeys(CAPABILITIES[b.backend], True),
-                                            ready=dep.ready()))
+                                            ready=(upload_available or not asr) and dep.ready()))
+                        if asr:
+                            records[-1].update(max_audio_seconds=audio.MAX_SECONDS,
+                                               max_der_spans=audio.MAX_SPANS if b.backend == "all19_hf" else 0)
                 self.reply(200, {"object": "list", "data": records})
                 return
             if route not in CAPABILITY:
                 raise error(404, "not_found")
             if method != "POST":
                 raise error(405, "method_not_allowed")
-            fields = self.read_body(65536) if route == CHAT else multipart(self)
-            model = fields.pop("model")
-            version = fields.pop("model_version")
-            if model not in allowed:
-                raise error(403, "model_forbidden")
-            dep = self.server.deployments.get((model, version))
-            if dep is None:
-                raise error(404, "model_version_unavailable")
-            if CAPABILITY[route] not in CAPABILITIES[dep.binding.backend]:
-                raise error(400, "unsupported_capability")
-            if route != CHAT and fields.pop("expected_runtime_id") != dep.binding.runtime_id:
-                raise error(409, "runtime_id_mismatch")
-            payload = prepare_chat(fields) if route == CHAT else prepare_audio(route, fields, dep.binding)
-            self.ingress.cancel()
-            self.reply(200, dep.run(route, payload))
+            with ExitStack() as scope:
+                wav = None
+                if route == CHAT:
+                    fields = self.read_body(65536)
+                else:
+                    scope.enter_context(audio.upload_slot(self.server))
+                    try:
+                        wav = scope.enter_context(tempfile.TemporaryFile())
+                        with audio.upload_deadline(self):
+                            fields, duration = audio.multipart(self, wav)
+                        wav.flush()
+                    except OSError:
+                        raise error(503, "upload_unavailable") from None
+                model = fields.pop("model")
+                version = fields.pop("model_version")
+                if model not in allowed:
+                    raise error(403, "model_forbidden")
+                dep = self.server.deployments.get((model, version))
+                if dep is None:
+                    raise error(404, "model_version_unavailable")
+                if CAPABILITY[route] not in CAPABILITIES[dep.binding.backend]:
+                    raise error(400, "unsupported_capability")
+                if route != CHAT and fields.pop("expected_runtime_id") != dep.binding.runtime_id:
+                    raise error(409, "runtime_id_mismatch")
+                payload = prepare_chat(fields) if route == CHAT else prepare_audio(route, fields, dep.binding, duration)
+                self.ingress.cancel()
+                self.reply(200, dep.run(route, payload, wav))
         except home.ApiError as exc:
-            self.reply(exc.status, exc.body, exc.headers)
+            audio.reply_error(self, exc)
         except (KeyError, ValueError, TypeError, OverflowError, RecursionError):
-            self.reply(400, error(400, "invalid_request").body)
+            audio.reply_error(self, error(400, "invalid_request"))
 
 
 def serve(path):

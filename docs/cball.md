@@ -23,7 +23,17 @@ uv run --locked pytest -q tests/test_cball_provider.py
 | `POST /selfhost/v1/audio/transcriptions` | multipart 欄位 `file,model,model_version,expected_runtime_id,response_format=verbose_json`。原版 Whisper 回逐段 `start,end,text`。All19 另傳 DER `segments` JSON，含 `start,end,speaker`。一般模式每個 DER span 回一列；傳 `segment_mode=native_sentences` 回原生零至多句及相同的 mode，保留逐句時間、角色及校稿欄位。 |
 | `POST /selfhost/v1/audio/segment-suggestions` | 同樣傳 multipart 音檔與身分，加 `start_sec,end_sec,audio_offset_sec`。以原檔時間減 offset 計算送入引擎的時間，成功回原始起訖與 `text`。此路由只提供建議。 |
 
-檔案用中性名稱 `audio.wav`，傳 canonical PCM16 單聲道 16 kHz WAV，0 至 30 秒（不含 0）。每次成功回應的 `model,model_version,runtime_id` 取自該次工作所用 worker 的綁定。呼叫端應在傳送前取得相符且就緒的模型，並核對回應身分。GET 與 POST 之間仍可能失去名額。
+檔案用中性名稱 `audio.wav`，以含 Content-Length 的 multipart 傳送 canonical PCM16 單聲道 16 kHz WAV。ASR 目錄公告 `max_audio_seconds=1800`（含上限，至少一個 sample）、All19 的 `max_der_spans=512`、普通 Whisper 的 `max_der_spans=0`。超出音訊上限回 413，超出 DER 上限回 422。每次成功回應的 `model,model_version,runtime_id` 取自該次工作所用 worker 的綁定。呼叫端應在傳送前取得相符且就緒的模型，並核對回應身分。GET 與 POST 之間仍可能失去名額。
+
+Gateway 以最多 64 KiB 為單位讀取音訊，寫入 `TMPDIR` 下私有暫存檔，再將有界 JSON metadata 和原始 WAV 串流至 worker。worker 在執行槽檔旁的專用目錄建立 `audio.wav`，供引擎讀取。外部請求不傳音檔路徑；每個 DER 區間以原本時間一次交給模型。單一 gateway 有兩個上傳名額，每個 worker 最多兩個暫存檔，各端每個音檔最多 57,600,044 bytes。部署請使用有容量限制的私有磁碟。暫存檔在請求結束時清除；worker 異常退出時，殘留目錄持續占用對應槽，管理者應在核實舊執行已停止後處理。公開及私有傳輸各有 90 秒上傳期限，原推論期限及中斷後的執行槽規則繼續適用。模型實際解碼的記憶體、速度與辨識品質需以真模型量測。
+
+60 秒與 240 秒合成案例使用相同測試入口。有設定 `CBALL_NEUROAI_CLIENT` 時，實際產品 client 也會上傳這兩種長度，核對跨越第 30 秒的原生句列及帶原檔 offset 的單段建議。新版 gateway 須配同版語音 worker，交接前請核對 catalog 的兩個上限及 readiness。
+
+## 私有 Docker network 範例
+
+[Compose 範例](../deploy/cball/compose.private.example.yaml) 對接 NeuroAI overlay 使用的外部專用 network。Core 與 Backend 在該網路呼叫 `http://cball-gateway:8000/selfhost/v1`。Gateway JSON 設定 `port: 18080`。範例中的 Caddy 與 gateway 共用網路命名空間，在容器網路的 8000 埠收件並轉送至同一命名空間的 `127.0.0.1:18080`。語音及文字 worker 也須與 gateway 共用該命名空間（同一 Compose 中使用 `network_mode: service:cball-gateway`），各自監聽不同 loopback port；位於另一個容器或主機命名空間的 loopback 無法由此範例存取。
+
+設定經核准的兩個 image digest、私有 network 名稱、設定／憑證／磁碟暫存目錄後，可用 `docker compose -f deploy/cball/compose.private.example.yaml config` 靜態檢查。gateway 的執行 UID 要能寫入 spool 並依原契約讀取私有憑證。範例沒有主機 port 映射；外部 network 必須由部署者確認為受控私網。這只描述容器拓樸，未在正式網路啟動。
 
 錯誤 body 包含 `error.code` 與 `error.dispatched`。401 為未通過認證，403 為模型未授權，404 為版本不存在，409 為派送前 runtime 不符，422 為無效音訊或區間。429 或 503 可能是部署忙碌或不可用。502 的執行身分錯誤會扣住結果；斷線、504 或派送結果不明時由呼叫端保留狀態，避免重送。
 
