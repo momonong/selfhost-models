@@ -26,6 +26,7 @@ from urllib.parse import quote, unquote
 LOOPBACK = "127.0.0.1"
 MODELS_PATH = "/v1/models"
 CHAT_PATH = "/v1/chat/completions"
+WORKBENCH_STATE = "/v1/workbench/state"
 VIDEO_MODEL = "minimax-h3"
 VIDEO_ID = re.compile(r"[0-9a-f]{32}")
 VIDEO_STATUSES = ("queued", "in_progress", "completed", "failed")
@@ -742,6 +743,7 @@ class Backend:
         self.spark = spark
         self.lock = threading.Lock()
         self.waiter = threading.Lock()
+        self.processing = threading.Event()
         self.generation_unknown = bool(spark and config.borrow_pending and os.path.lexists(config.borrow_pending))
         self.uncertain_load = None
 
@@ -892,6 +894,12 @@ class Backend:
             if disconnected():
                 return None
             path = UPSTREAM_CHAT + "?autoload=false" if self.spark else UPSTREAM_CHAT
+
+            def mark_sending():
+                if before_send is not None:
+                    before_send()
+                self.processing.set()
+
             try:
                 payload = {
                     "model": model,
@@ -906,12 +914,12 @@ class Backend:
                 if stream_to is not None:
                     if include_usage:
                         payload["stream_options"] = {"include_usage": True}
-                    with self.upstream.response("POST", path, STREAM_TIMEOUT, payload, before_send=before_send) as response:
+                    with self.upstream.response("POST", path, STREAM_TIMEOUT, payload, before_send=mark_sending) as response:
                         if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
                             raise upstream_error(dispatched=True)
                         stream_to(response, alias, include_usage)
                     return None
-                raw = self.upstream.request("POST", path, self.config.upstream_timeout, payload, before_send=before_send)
+                raw = self.upstream.request("POST", path, self.config.upstream_timeout, payload, before_send=mark_sending)
             except TransportError as error:
                 if error.sent:
                     # The backend may still be generating. Hold the backend out of service
@@ -920,6 +928,7 @@ class Backend:
                 raise transport_failure(error, generation=True) from None
             return completion(raw, model, alias)
         finally:
+            self.processing.clear()
             self.lock.release()
 
 
@@ -978,7 +987,51 @@ class GatewayServer(BoundedServer):
         self.qwen = Backend(config.qwen, config)
         self.spark = Backend(config.spark, config, spark=True)
         self.video = VideoBackend(config) if config.video is not None else None
+        self.state_lock = threading.Lock()
+        self.state_until = 0
+        self.worker_states = {}
         super().__init__(config.listen_port if port is None else port, GatewayHandler)
+
+    def observe_qwen(self):
+        try:
+            with self.qwen.upstream.response("GET", "/props", 3) as response:
+                body = json_response(response)
+                if response.status == 503 and body.get("error", {}).get("message") == "Loading model":
+                    return "loading"
+                if response.status == 200 and type(body.get("is_sleeping")) is bool:
+                    return "sleeping" if body["is_sleeping"] else "ready"
+        except (TransportError, ApiError, ValueError, AttributeError):
+            pass
+        return "unknown"
+
+    def observe_spark(self):
+        if self.video:
+            try:
+                body = self.video.upstream.request("GET", "/machine-state", 4)
+                state = body.get("state") if isinstance(body, dict) else None
+                if state in ("video", "ready", "loading", "unloaded", "sleeping", "load_failed"):
+                    return state
+            except (TransportError, ApiError, ValueError):
+                pass
+        return "unknown"
+
+    def machine_states(self, allowed):
+        # Coalesce probes across tabs. Dispatch activity comes from this process, even on cache hits.
+        with self.state_lock:
+            if time.monotonic() >= self.state_until:
+                self.worker_states = {QWEN: self.observe_qwen(), DEEPSEEK: self.observe_spark()}
+                self.state_until = time.monotonic() + 5
+            states = {name: state for name, state in self.worker_states.items() if name in allowed}
+        for name, backend in ((QWEN, self.qwen), (DEEPSEEK, self.spark)):
+            if name not in states:
+                continue
+            if backend.generation_unknown:
+                states[name] = "unknown"
+            elif backend.processing.is_set():
+                states[name] = "processing"
+            elif backend.spark and backend.config.borrow_pending and backend.config.borrow_pending.exists():
+                states[name] = "reserved"
+        return states
 
     def identify(self, values):
         if len(values) != 1:
@@ -1106,6 +1159,7 @@ class LocalHandler(BaseHTTPRequestHandler):
 
 class GatewayHandler(LocalHandler):
     methods = METHODS | {"/selfhost" + path: method for path, method in METHODS.items()}
+    methods[WORKBENCH_STATE] = "GET"
     video_pattern = re.compile(r"(?:/selfhost)?/v1/videos(?:/([0-9a-f]{32})(/content)?)?")
 
     def authenticate(self):
@@ -1140,6 +1194,12 @@ class GatewayHandler(LocalHandler):
                                headers={"Allow": expected})
             caller = self.authenticate()
             allowed = self.server.client_models[PORTAL_CLIENT if isinstance(caller, tuple) else caller]
+            if self.path == WORKBENCH_STATE:
+                if not isinstance(caller, tuple):
+                    raise forbidden()
+                self.ingress.cancel()
+                self.reply(200, {"machines": self.server.machine_states(allowed)})
+                return
             borrowing = caller == self.server.spark.config.borrow_client
             if borrowing and not self.path.startswith("/v1/"):
                 raise forbidden()

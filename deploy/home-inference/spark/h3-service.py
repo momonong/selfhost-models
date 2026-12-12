@@ -39,8 +39,8 @@ def public(job_id, status):
     return {"id": job_id, "model": MODEL, "status": status}
 
 
-def router(key, method, path, body=None):
-    connection = http.client.HTTPConnection("127.0.0.1", 18602, timeout=10)
+def router(key, method, path, body=None, *, timeout=10):
+    connection = http.client.HTTPConnection("127.0.0.1", 18602, timeout=timeout)
     try:
         headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
         connection.request(method, path, json.dumps(body) if body else None, headers)
@@ -105,6 +105,22 @@ class Jobs:
     def connect(self):
         with contextlib.closing(sqlite3.connect(self.db)) as db, db:
             yield db
+
+    def machine_state(self):
+        with self.connect() as db:
+            if db.execute("SELECT 1 FROM jobs WHERE status IN ('queued','in_progress') LIMIT 1").fetchone():
+                return "video"
+        # The router's catalog is passive even with no model resident. Never load a model to inspect it.
+        try:
+            rows = router(self.key, "GET", "/models", timeout=2)["data"]
+            model, = (row for row in rows if row["id"] == "deepseek-v4-flash")
+            state = model["status"]
+            if state.get("failed") is True:
+                return "load_failed"
+            return {"loaded": "ready", "loading": "loading", "unloaded": "unloaded",
+                    "sleeping": "sleeping"}.get(state["value"], "unknown")
+        except (Failure, OSError, ValueError, TypeError, KeyError, AttributeError, http.client.HTTPException):
+            return "unknown"
 
     def prune(self):
         cutoff = int(time.time()) - RETENTION
@@ -264,6 +280,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise Failure(401, "unauthorized")
             if self.path == "/health" and self.command == "GET":
                 return self.reply(200, {"status": "ok"})
+            if self.path == "/machine-state" and self.command == "GET":
+                return self.reply(200, {"state": jobs.machine_state()})
             owners = self.headers.get_all("X-Selfhost-Owner", [])
             if len(owners) != 1 or not OWNER.fullmatch(owners[0]):
                 raise Failure(403, "invalid_owner")

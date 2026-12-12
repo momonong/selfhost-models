@@ -160,6 +160,8 @@ class BackendHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.authorized(None):
             return
+        if self.path == "/props":
+            return self.reply(200, {"is_sleeping": True, "private": "internal fixture"})
         if self.path == "/models":
             self.reply(200, {
                 "object": "list",
@@ -269,6 +271,8 @@ class VideoWorkerHandler(BackendHandler):
                          "internal_path": "/mnt/private.mp4"})
 
     def do_GET(self):
+        if self.path == "/machine-state":
+            return self.reply(200, {"state": "video", "private": "fixture-job"})
         owner = self.owner()
         if owner is None:
             return
@@ -412,6 +416,24 @@ class GatewayContract(unittest.TestCase):
                 self.qwen.release_chat.set()
             self.assertEqual((first.result()[0], second.result()[0]), (200, 200))
         self.assertEqual(len(self.qwen.calls), 2)
+
+    def test_workbench_observes_without_dispatch_or_job_metadata(self):
+        path = gateway.WORKBENCH_STATE
+        headers = {gateway.MEMBER_HEADER: "fixture"}
+        self.assertEqual(self.request("GET", path, None)[0], 401)
+        self.assertEqual(self.request("GET", path, "fixture-client-integration")[0], 403)
+        self.assertEqual(self.request("GET", "/selfhost" + path, "fixture-web-portal", headers=headers)[0], 404)
+        def read():
+            status, result, _ = self.request("GET", path, "fixture-web-portal", headers=headers)
+            self.assertEqual(status, 200)
+            return result
+        self.assertEqual(read(), {"machines": {gateway.QWEN: "sleeping", gateway.DEEPSEEK: "video"}})
+        self.api.qwen.processing.set()
+        self.assertEqual(read()["machines"][gateway.QWEN], "processing")
+        self.api.qwen.generation_unknown = True
+        self.assertEqual(read()["machines"][gateway.QWEN], "unknown")
+        self.assertEqual([(c[0], c[1]) for c in self.qwen.calls], [("GET", "/props")])
+        self.assertEqual(self.spark.calls, [])
 
     def test_delegation_is_private_and_requires_the_portal_bearer(self):
         member = {"X-Selfhost-Member": "alice"}
