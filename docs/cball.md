@@ -14,6 +14,8 @@ uv run --locked pytest -q tests/test_cball_provider.py
 
 ## 使用模型
 
+5090 Laptop 的手機工作台、Docker 映像與實際推論引擎見[筆電測試配置](../deploy/cball/laptop-preview/README.md)。工作台可選「匯入音檔」或「現場錄音」，錄好可試聽並切換 Whisper 模型比較。「文件＆使用方法」的「模型使用」會複製全目錄與其他系統使用專屬 caller 金鑰的程式範例；「新增模型」提供管理端登錄流程。
+
 所有機器請求帶 `Authorization: Bearer <專案憑證>`。瀏覽器工作台位於 `/selfhost`，輸入憑證後可選模型及固定版本、測試各項支援的操作，或複製接入與擴充說明。工作台只在當頁保存輸入。正式域名、反向代理、網路與部署屬個別環境配置。
 
 | 路由 | 契約 |

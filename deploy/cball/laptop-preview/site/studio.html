@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="zh-Hant"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta name="cball-api" content="__CBALL_API_BASE__">
+<title>CBALL 模型工作台</title>
+<style>
+:root{font:16px/1.55 Inter,"Microsoft JhengHei",system-ui,sans-serif;color:#212e37;background:#f5f7f6;--green:#145743;--line:#d3ded8;--muted:#52665d}
+*{box-sizing:border-box}body{margin:0}header{background:#183c32;color:#fff}header>div,main{width:min(100% - 32px,1000px);margin:auto}header>div{display:flex;align-items:center;gap:14px;padding:15px 0}header b{letter-spacing:.14em;font-size:18px}header span{font-size:14px;color:#cfdfd5}header button{margin-left:auto;background:transparent;color:white;border-color:#75988a}main{padding:28px 0 36px}h1{font-size:clamp(28px,4vw,42px);letter-spacing:-.055em;margin:0}h2{font-size:21px;line-height:1.3;margin:0 0 12px}p{margin:5px 0 12px;color:var(--muted)}button,input,textarea,select{font:inherit}button{cursor:pointer;color:var(--green);background:white;border:1px solid #aabcaf;border-radius:7px;padding:8px 13px;font-weight:650}button:hover:enabled{background:#eef5ef;color:#173e2e}button:disabled{opacity:.52;cursor:default}button.primary{background:var(--green);color:white;border-color:var(--green);padding:10px 18px}button.primary:hover:enabled{background:#0b4533;color:white}summary{cursor:pointer;color:var(--green);font-weight:650}label{display:block;font-weight:650;margin:10px 0}input,select,textarea{padding:9px 12px;background:#fff;border:1px solid #aebfb4;border-radius:6px;width:100%;color:#1d3329;margin-top:4px}textarea{resize:vertical;min-height:72px}input[type=file]{border:1px dashed #94ab9d;background:#f5f9f5;padding:16px}input[type=file]::file-selector-button{font:inherit;border:1px solid #acbfb2;background:#fff;border-radius:4px;padding:5px 9px;color:var(--green);margin-right:10px}.panel{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;margin:14px 0}.workspace{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:14px;align-items:start}.workspace .panel{margin:0;min-width:0}.muted,small{color:var(--muted)}small{font-size:14px}.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.status{font-size:14px;color:var(--muted)}.toolbar{border-top:1px solid var(--line);padding-top:13px;margin-top:16px}.switch{display:flex;gap:3px;flex-wrap:wrap;margin:10px 0;background:#eff4f0;border-radius:8px;padding:3px}.switch button{flex:1;border:none;background:transparent;color:#4b5e51}.switch button[aria-pressed=true]{background:white;color:#153d2b;box-shadow:0 1px 3px #1a39232b}pre,.answer{white-space:pre-wrap;overflow-wrap:anywhere}pre{background:#eef4f0;padding:12px;border-radius:6px;font:14px/1.55 "IBM Plex Mono",Consolas,monospace;max-height:340px;overflow:auto}.answer{font-size:18px;line-height:1.65}.segment{border-top:1px solid var(--line);padding:9px 0}.segment small{display:block}.docs{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.docs h2{margin:0 auto 0 0}.message{min-height:1em}.error{color:#8a2d27}.heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 16px}audio{width:100%;height:38px}details.advanced{margin:12px 0}dialog{width:min(670px,92vw);background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px}dialog::backdrop{background:#12342977}dialog textarea{height:44vh;font:14px/1.5 monospace}:focus-visible{outline:3px solid #bd790c;outline-offset:2px}[hidden]{display:none!important}@media(max-width:720px){.workspace,.two{grid-template-columns:1fr}.three{grid-template-columns:1fr 1fr}.panel{padding:15px}.docs h2{width:100%}.heading{align-items:start;flex-direction:column}main{padding-top:16px}}
+#docPreview{max-height:55dvh;overflow:auto;overflow-wrap:anywhere;margin:0 0 16px;padding-right:8px}#docPreview h3{font-size:1.08rem;margin:1.1em 0 .45em}#docPreview p{margin:.45em 0;color:inherit}#docPreview pre{white-space:pre;overflow:auto}#micInput{margin:12px 0}#player{margin-top:10px}
+#again.copied, #again.copied:hover { background: #175c43; border-color: #175c43; color: white; }
+</style></head><body>
+<header><div><b>CBALL</b><span>實驗室模型</span><button id="refresh">更新模型狀態</button></div></header>
+<main><div class="heading"><h1>模型工作台</h1><span class="status" id="state" role="status">尚未連線</span></div>
+
+<div class="workspace"><section class="panel"><h2>試用模型</h2>
+<label>模型<select id="models" disabled><option>連線後載入模型</option></select></label>
+<div class="switch" id="ops" hidden></div>
+<div id="chatBox" hidden><label>你的訊息<textarea id="prompt" rows="4" placeholder="輸入想讓模型回答的問題"></textarea></label></div>
+<div id="audioBox" hidden>
+<div class="switch" role="group" aria-label="音訊來源"><button id="pickFile" aria-pressed="true">匯入音檔</button><button id="pickMic" aria-pressed="false">現場錄音</button></div>
+<div id="fileInput"><label>選擇音檔<input id="file" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac"></label><small id="fileHint"></small></div>
+<div id="micInput" hidden><div class="row"><button id="record">開始錄音</button><small id="micStatus" role="status">停止後可試聽，再送出辨識。</small></div></div>
+<audio id="player" controls hidden></audio>
+<div id="speakerBox" hidden><label>說話者<select id="speaker"><option value="Adult">成人</option><option value="Child">兒童</option><option value="Overlap">重疊語音</option></select></label>
+<details id="derBox" class="advanced"><summary>使用既有 DER 分段</summary><label>區間 JSON（秒）<textarea id="der" rows="2" placeholder='[{"start":0,"end":2,"speaker":"Adult"}]'></textarea></label></details></div>
+<div id="times" hidden><p>使用原始錄音的秒數。上傳整份錄音時，片段起點填 0。</p><div class="three">
+<label>片段起點<input type="number" id="offset" value="0" min="0" step="any"></label><label>辨識起點<input type="number" id="start" value="0" min="0" step="any"></label><label>辨識終點<input type="number" id="end" min="0" step="any"></label></div></div></div>
+<div class="row toolbar"><button id="run" class="primary" disabled>執行模型</button><span id="runStatus" class="status" role="status"></span></div></section>
+<section class="panel" aria-label="模型輸出"><h2>結果</h2><div id="result" aria-live="polite"><p>送出後，這裡會顯示模型的回答或逐句轉錄。</p></div>
+<details id="rawBox" class="advanced" hidden><summary>查看原始回應</summary><pre id="raw"></pre></details></section></div>
+<section class="panel"><div class="docs"><h2>文件＆使用方法</h2><button id="useDoc">模型使用</button><button id="addDoc">新增模型</button></div></section>
+<dialog id="docDialog"><h2 id="docTitle"></h2><article id="docPreview" tabindex="0" aria-label="文件內容"></article><textarea id="docText" hidden readonly aria-label="文件全文"></textarea><div class="row"><button id="again" aria-live="polite">複製全文</button><button id="closeDoc">關閉</button><span id="docStatus" role="status"></span></div></dialog>
+</main><script>
+'use strict';
+const el=id=>document.getElementById(id);
+const field=id=>el(id).value.trim();
+const routes={chat:'chat/completions',transcription:'audio/transcriptions',segment_suggestions:'audio/segment-suggestions'};
+const actions={chat:'送出訊息',transcription:'開始轉錄',segment_suggestions:'取得建議'};
+const labels={chat:'文字對話',transcription:'整段轉錄',segment_suggestions:'單段重辨識'};
+const displayName=id=>({'whisper-small':'Whisper Small','whisper-all19':'Whisper All19（微調）','gemma-3-12b-it-q4':'Gemma 3 12B'}[id]||id);
+const defaultBase=document.querySelector('meta[name="cball-api"]').content;
+const sessionBase=new URL('/studio/v1/', defaultBase).href;
+let models=[],operation='',connected=false,busy=false,connectionSeq=0,fileURL='',duration=0;
+const selected=()=>models[el('models').selectedIndex];
+function node(tag,text){const x=document.createElement(tag);x.textContent=text;return x}
+async function call(route,body){
+ // Obtain a short-lived ticket from the same private Site for this operation.
+ const session=await fetch('/session',{method:'POST',headers:{'X-Cball-Session':'1'},credentials:'same-origin',redirect:'error',cache:'no-store'});
+ if(!session.ok)throw Error('登入已過期，請重新整理頁面並登入。');
+ const {ticket}=await session.json();
+ const headers={Authorization:'Bearer '+ticket,'ngrok-skip-browser-warning':'1'};
+ if(typeof body==='string')headers['Content-Type']='application/json';
+ let response;try{response=await fetch(sessionBase+route,{method:body?'POST':'GET',headers,body,redirect:'error',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'})}catch{throw Error('連線中斷。請檢查測試入口與跨網域設定，並確認上一次推論是否已結束。')}
+ const data=await response.json().catch(()=>null);if(!response.ok||!data){const tips={401:'登入已過期，請重新整理頁面。',403:'目前帳號無權使用該模型。',409:'部署身分已改變，請重新連線。',413:'錄音超過模型上限。',422:'請檢查音檔或時間範圍。',429:'模型忙碌中。',503:'模型尚未就緒。'};throw Error((tips[response.status]||'呼叫未完成。')+' HTTP '+response.status+' '+(data?.error?.code||''))}return data}
+function setStatus(message,bad=false){el('state').textContent=message;el('state').classList.toggle('error',bad)}
+function clearResult(){el('result').replaceChildren(node('p','送出後，這裡會顯示模型的回答或逐句轉錄。'));el('rawBox').hidden=true;el('raw').textContent='';el('runStatus').textContent=''}
+function reset(){connectionSeq++;models=[];connected=false;el('models').replaceChildren(new Option('連線後載入模型',''));el('models').disabled=true;setStatus('尚未連線');choose();clearResult()}
+async function loadModels(){reset();const seq=connectionSeq;setStatus('正在讀取模型…');try{const records=(await call('models')).data;if(seq!==connectionSeq)return;if(!Array.isArray(records))throw Error('模型目錄格式不符。');models=records;connected=true;el('models').replaceChildren();
+ for(const [i,m] of models.entries())el('models').add(new Option(displayName(m.id)+(m.ready?'':' · 未就緒'),String(i)));
+ el('models').selectedIndex=models.findIndex(m=>m.ready===true&&m.capabilities?.chat);if(el('models').selectedIndex<0)el('models').selectedIndex=Math.max(0,models.findIndex(m=>m.ready===true));el('models').disabled=!models.length;
+ setStatus(models.filter(m=>m.ready===true).length+' / '+models.length+' 個模型就緒');choose()}catch(err){if(seq===connectionSeq)setStatus(err.message,true)}};
+function choose(){const m=selected();const ops=Object.keys(routes).filter(k=>m?.capabilities?.[k]);operation=ops[0]||'';el('ops').replaceChildren();for(const key of ops){const b=node('button',labels[key]);b.dataset.op=key;b.onclick=()=>{operation=key;clearResult();controls()};el('ops').append(b)}el('ops').hidden=ops.length<2;controls()}
+function controls(){const m=selected(),asr=!!operation&&operation!=='chat';el('chatBox').hidden=operation!=='chat';el('audioBox').hidden=!asr;el('speakerBox').hidden=operation!=='transcription'||!m?.capabilities.der_segments;el('times').hidden=operation!=='segment_suggestions';el('fileHint').textContent=asr?'WAV、MP3 等瀏覽器可解碼的音訊。單檔上限 64 MiB，模型上限 '+m.max_audio_seconds+' 秒。':'';
+ for(const b of el('ops').children){b.setAttribute('aria-pressed',String(b.dataset.op===operation));b.disabled=busy}
+ el('run').textContent=busy?'模型處理中…':(actions[operation]||'執行模型');el('run').disabled=busy||m?.ready!==true||!operation;el('refresh').disabled=busy;el('models').disabled=busy||!models.length;el('file').disabled=busy;el('prompt').disabled=busy;updateCaptureControls()}
+el('models').onchange=()=>{clearResult();choose()};
+let inputMode = 'file';
+let captured = null;
+let capture = null;
+
+function activeAudio() {
+  return inputMode === 'mic' ? captured : el('file').files[0];
+}
+
+function previewAudio() {
+  const file = activeAudio();
+  if (fileURL) URL.revokeObjectURL(fileURL);
+  fileURL = file ? URL.createObjectURL(file) : '';
+  duration = 0;
+  el('end').value = '';
+  const player = el('player');
+  player.pause();
+  player.removeAttribute('src');
+  if (fileURL) player.src = fileURL;
+  player.hidden = !file;
+  player.load();
+  clearResult();
+  controls();
+}
+
+function updateCaptureControls() {
+  const mic = inputMode === 'mic';
+  const locked = busy || Boolean(capture);
+  el('pickFile').setAttribute('aria-pressed', String(!mic));
+  el('pickMic').setAttribute('aria-pressed', String(mic));
+  el('fileInput').hidden = mic;
+  el('micInput').hidden = !mic;
+  el('pickFile').disabled = locked;
+  el('pickMic').disabled = locked;
+  for (const id of ['models', 'refresh', 'toggle']) {
+    if (capture && el(id)) el(id).disabled = true;
+  }
+  if (capture) for (const button of el('ops').children) button.disabled = true;
+  const supported = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+  el('record').disabled = busy || !supported || Boolean(capture?.recorder && capture.recorder.state !== 'recording');
+  el('record').textContent = capture && !capture.recorder ? '取消等待' : capture?.recorder?.state === 'recording' ? '停止錄音' : captured ? '重新錄音' : '開始錄音';
+  if (!supported) el('micStatus').textContent = '此瀏覽器無法錄音。請用手機瀏覽器開啟 HTTPS 工作台，或匯入音檔。';
+  if (operation && operation !== 'chat' && (!activeAudio() || capture)) el('run').disabled = true;
+}
+
+function selectInput(mode) {
+  if (busy || capture) return;
+  inputMode = mode;
+  previewAudio();
+}
+el('pickFile').onclick = () => selectInput('file');
+el('pickMic').onclick = () => selectInput('mic');
+el('file').onchange = previewAudio;
+
+function releaseMic(session) {
+  clearInterval(session.timer);
+  session.stream?.getTracks().forEach(track => track.stop());
+}
+
+async function startCapture() {
+  const session = {chunks: [], bytes: 0, recorder: null, stream: null};
+  capture = session;
+  el('player').pause();
+  el('micStatus').textContent = '等待麥克風授權…';
+  controls();
+  try {
+    session.stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    if (capture !== session) { releaseMic(session); return; }
+    const recorder = new MediaRecorder(session.stream);
+    session.recorder = recorder;
+    const limit = selected().max_audio_seconds;
+    let failure = '';
+    recorder.ondataavailable = event => {
+      session.bytes += event.data.size;
+      if (session.bytes <= 64 * 1024 * 1024) session.chunks.push(event.data);
+      else {
+        failure = '錄音超過 64 MiB，請縮短錄音。';
+        if (recorder.state === 'recording') recorder.stop();
+      }
+    };
+    recorder.onerror = () => {
+      failure = '麥克風錄音中斷，請重新錄音。';
+      if (recorder.state === 'recording') recorder.stop();
+    };
+    recorder.onstop = async () => {
+      releaseMic(session);
+      if (capture !== session) return;
+      el('micStatus').textContent = '整理錄音中…';
+      controls();
+      try {
+        if (failure) throw Error(failure);
+        const blob = new Blob(session.chunks, {type: recorder.mimeType});
+        if (!blob.size) throw Error('沒有收到音訊，請確認麥克風後重錄。');
+        const {wav} = await decodeWav(blob, limit, true);
+        if (capture !== session) return;
+        captured = wav;
+        el('micStatus').textContent = '錄音已就緒，可先試聽或切換模型比較。';
+      } catch (error) {
+        el('micStatus').textContent = error.message;
+      } finally {
+        if (capture === session) { capture = null; previewAudio(); }
+      }
+    };
+    recorder.start(1000);
+    const started = performance.now();
+    const update = () => {
+      const seconds = Math.floor((performance.now() - started) / 1000);
+      el('micStatus').textContent = '錄音中 · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+      if (seconds >= limit && recorder.state === 'recording') recorder.stop();
+    };
+    session.timer = setInterval(update, 250);
+    update();
+    controls();
+  } catch (error) {
+    releaseMic(session);
+    if (capture !== session) return;
+    capture = null;
+    el('micStatus').textContent = error.name === 'NotAllowedError'
+      ? '麥克風權限未開啟。可在瀏覽器允許麥克風後重試，或改用匯入音檔。'
+      : '無法啟動麥克風，請確認裝置後重試或匯入音檔。';
+    controls();
+  }
+}
+el('record').onclick = () => {
+  if (!capture) { startCapture(); return; }
+  if (!capture.recorder) {
+    capture = null;
+    el('micStatus').textContent = '已取消，可重新錄音或匯入音檔。';
+    controls();
+    return;
+  }
+  if (capture.recorder.state === 'recording') {
+    capture.recorder.stop();
+    controls();
+  }
+};
+window.addEventListener('pagehide', () => {
+  const session = capture;
+  capture = null;
+  if (!session) return;
+  if (session.recorder?.state === 'recording') session.recorder.stop();
+  releaseMic(session);
+});
+window.addEventListener('pageshow', event => { if (event.persisted) controls(); });
+el('player').onloadedmetadata=()=>{duration=el('player').duration;if(Number.isFinite(duration))el('end').value=Number((Number(el('offset').value)+Math.floor(duration*1000)/1000).toFixed(3))};
+function wavPCM(samples){const b=new ArrayBuffer(44+samples.length*2),v=new DataView(b);const str=(k,s)=>{for(let i=0;i<s.length;i++)v.setUint8(k+i,s.charCodeAt(i))};str(0,'RIFF');v.setUint32(4,b.byteLength-8,true);str(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,samples.length*2,true);for(let i=0;i<samples.length;i++){const x=Math.max(-1,Math.min(1,samples[i]));v.setInt16(44+2*i,Math.round(x*(x<0?32768:32767)),true)}return new Blob([b],{type:'audio/wav'})}
+async function prepareAudio(m){const file=activeAudio();if(!file)throw Error('請先選擇自己的錄音。');if(file.size>64*1024*1024)throw Error('本頁一次可讀取 64 MiB，請選較短的片段。');if(!Number.isFinite(duration)||!duration)throw Error('尚未讀到錄音長度，請確認錄音可在播放器播放。');if(duration>m.max_audio_seconds+0.001)throw Error('超出所選模型的音訊長度上限。');
+ const header=new Uint8Array(await file.slice(0,44).arrayBuffer());if(header.length===44){const view=new DataView(header.buffer),at=(k,n)=>String.fromCharCode(...header.slice(k,k+n));if(at(0,4)==='RIFF'&&at(8,8)==='WAVEfmt '&&view.getUint32(16,true)===16&&view.getUint16(20,true)===1&&view.getUint16(22,true)===1&&view.getUint32(24,true)===16000&&view.getUint32(28,true)===32000&&view.getUint16(32,true)===2&&view.getUint16(34,true)===16&&at(36,4)==='data'&&view.getUint32(40,true)===file.size-44&&view.getUint32(4,true)===file.size-8)return {wav:file.slice(0,file.size,'audio/wav'),seconds:(file.size-44)/32000}}
+ return decodeWav(file, m.max_audio_seconds);}
+async function decodeWav(file, maxSeconds, trimRecording = false){
+ const ctx=new OfflineAudioContext(1,1,16000);let audio;try{audio=await ctx.decodeAudioData(await file.arrayBuffer())}catch{throw Error('無法解碼這個檔案，請改用 WAV、MP3 或瀏覽器支援的錄音。')}if(!trimRecording && audio.duration>maxSeconds)throw Error('解碼後超過模型時長上限。');const mono=new OfflineAudioContext(1,Math.min(audio.length, Math.floor(maxSeconds * 16000)),16000),src=mono.createBufferSource();src.buffer=audio;src.connect(mono.destination);src.start();const out=await mono.startRendering();return {wav:wavPCM(out.getChannelData(0)),seconds:out.length/16000}}
+async function payload(m,op){if(op==='chat'){if(!field('prompt'))throw Error('請先輸入訊息。');return JSON.stringify({model:m.id,model_version:m.model_version,messages:[{role:'user',content:field('prompt')}]})}
+ const {wav,seconds}=await prepareAudio(m),form=new FormData();for(const [k,v] of Object.entries({model:m.id,model_version:m.model_version,expected_runtime_id:m.runtime_id}))form.set(k,v);form.set('file',wav,'audio.wav');if(op==='transcription'){form.set('response_format','verbose_json');if(m.capabilities.der_segments){let spans=[{start:0,end:seconds,speaker:field('speaker')}];if(el('derBox').open&&field('der')){try{spans=JSON.parse(field('der'))}catch{throw Error('DER 分段不是有效的 JSON。')}}if(!Array.isArray(spans)||!spans.length||spans.length>m.max_der_spans||spans.some(s=>!s||!Number.isFinite(s.start)||!Number.isFinite(s.end)||s.start<0||s.end<=s.start||s.end>seconds||!['Adult','Child','Overlap'].includes(s.speaker)))throw Error('請檢查分段數量、起訖秒數與角色。');form.set('segments',JSON.stringify(spans));if(m.capabilities.native_sentences)form.set('segment_mode','native_sentences')}}
+ else{const [a,b,o]=['start','end','offset'].map(k=>field(k)===''?NaN:Number(field(k)));if(![a,b,o].every(Number.isFinite)||o<0||a<o||b<=a||b>o+seconds)throw Error('辨識範圍必須落在上傳的錄音片段內。');for(const [k,v] of Object.entries({start_sec:a,end_sec:b,audio_offset_sec:o}))form.set(k,v)}return form}
+function secondsText(value){return Number.isFinite(value)?String(Number(value.toFixed(2))):'？'}
+function renderResult(data,op){const dest=el('result');dest.replaceChildren();if(op==='transcription'){if(!data.segments?.length)dest.append(node('p','模型完成轉錄，沒有回傳句子。'));for(const s of data.segments||[]){const row=node('div','');row.className='segment';row.append(node('small',[secondsText(s.start)+'–'+secondsText(s.end)+' 秒',s.speaker,s.review_state].filter(Boolean).join(' · ')),node('div',s.text));dest.append(row)}}else{const answer=node('div',op==='chat'?data.choices?.[0]?.message?.content:data.text);answer.className='answer';dest.append(answer);if(op==='segment_suggestions')dest.prepend(node('small',secondsText(data.start_sec)+'–'+secondsText(data.end_sec)+' 秒 · 建議文字'))}
+ el('raw').textContent=JSON.stringify(data,null,2);el('rawBox').hidden=false}
+el('run').onclick=async()=>{const m=selected(),op=operation;if(!m||busy)return;busy=true;clearResult();controls();const begin=performance.now();try{el('runStatus').textContent='準備輸入…';const body=await payload(m,op);el('runStatus').textContent='等待 '+displayName(m.id)+'…';const data=await call(routes[op],body);if(data.model!==m.id||data.model_version!==m.model_version||data.runtime_id!==m.runtime_id)throw Error('回應的模型、版本或執行環境與所選部署不符。');renderResult(data,op);el('runStatus').textContent='完成 · '+((performance.now()-begin)/1000).toFixed(1)+' 秒'}catch(e){el('runStatus').textContent='';const p=node('p',e.message);p.className='error';el('result').replaceChildren(p)}finally{busy=false;controls()}};
+function useDoc() {
+  const base = defaultBase;
+  const catalog = models.map(m => {
+    const capabilities = Object.keys(m.capabilities || {}).filter(k => m.capabilities[k]).join(', ');
+    return [displayName(m.id) + ' (' + m.id + ')',
+      '  model_version = ' + m.model_version, '  runtime_id = ' + m.runtime_id,
+      '  能力：' + capabilities,
+      ...(m.max_audio_seconds ? ['  上限：' + m.max_audio_seconds + ' 秒，DER ' + m.max_der_spans + ' 段'] : [])
+    ].join('\n');
+  }).join('\n\n');
+  return ["# 模型使用\n這份文件可直接交給另一套系統的開發者。系統由後端共用 CBALL 的推論能力，使用者不需要逐一登入測試工作台。\n\n## 1. 申請系統存取\n向 CBALL 維護者提供系統名稱、聯絡人、用途、需要的模型、預估同時使用量與錄音長度。維護者為系統建立獨立 caller，設定允許的模型 ID，提供可連線的 API base 與專屬 Bearer 憑證。將金鑰放在系統後端的秘密檔案；不要放入前端、Git 或這份文件。\n此工作台使用 ChatGPT 登入與短效頁面憑證。其他系統使用管理者發給該系統的 API 憑證。5090 的 API base 是臨時測試入口，部署前請向維護者確認固定入口。", '本次 API base：' + base,
+    '## 2. 選模型\nGemma 處理文字對話；一般 Whisper 處理語音轉錄與單段建議；All19 可依角色分段並保留逐句校稿欄位。以下為工作台最近一次取得的模型清單，每個系統實際可用的模型請以自己的 GET /models 為準。',
+    catalog || '模型目錄尚未載入。可用下方 list 指令查詢。',
+    '## 3. 從第一個請求開始\n準備 Python 3 與 requests。將下列程式存成 client.py。在系統環境設定 CBALL_BASE_URL（上列 API base）與 CBALL_API_KEY_FILE（私有金鑰檔路徑）。執行 python client.py list。\n從回傳的 data 選一筆模型，將 id、model_version、runtime_id 分別設成 CBALL_MODEL_ID、CBALL_MODEL_VERSION、CBALL_RUNTIME_ID。送出前檢查 ready 和對應的 capability。',
+    '## 4. 呼叫與讀取結果\n文字對話：python client.py chat "請用一句話自我介紹"。讀 choices[0].message.content 與 finish_reason。\n整段轉錄：python client.py transcribe input.wav。讀 segments 的 start、end、text。\nAll19：python client.py transcribe input.wav der.json。DER 時間相對於上傳片段，例如 [{"start":0,"end":1.5,"speaker":"Adult"}]；依實際內容填 Adult、Child 或 Overlap。原生句列可能每段零至多句，保留逐句時間、角色與校稿欄位。\n單段建議：python client.py suggest input.wav 12.25 13.50 12.0。最後三項是原檔開始、結束、上傳片段的原檔起點（秒），整份上傳時起點填 0。text 是建議文字，可供人工採用。\n錄音須為標準 44-byte WAV 檔頭、單聲道、16 kHz、16-bit PCM。可先轉檔：\n```sh\nffmpeg -i input.m4a -ac 1 -ar 16000 -c:a pcm_s16le -map_metadata -1 -fflags +bitexact input.wav\n```',
+    '## Python 範例\n```python\n' + "import json\nimport os\nimport sys\nimport wave\nfrom pathlib import Path\nimport requests\n\n# python client.py list\n# python client.py chat \"請用一句話自我介紹\"\n# python client.py transcribe input.wav [der.json]\n# python client.py suggest input.wav 12.25 13.50 12.0\nbase = os.environ[\"CBALL_BASE_URL\"].rstrip(\"/\")\ntoken = Path(os.environ[\"CBALL_API_KEY_FILE\"]).read_text().strip()\nhttp = requests.Session()\nhttp.headers[\"Authorization\"] = \"Bearer \" + token\n\ndef api(method, route, **kwargs):\n    r = http.request(method, base + \"/\" + route, timeout=(10, 600),\n                     allow_redirects=False, **kwargs)\n    if r.status_code != 200:\n        try:\n            error = r.json().get(\"error\", {})\n        except ValueError:\n            error = {}\n        sys.exit(f\"HTTP {r.status_code}: {error.get('code')} dispatched={error.get('dispatched')}\")\n    return r.json()\n\ncatalog = api(\"GET\", \"models\")[\"data\"]\nop = sys.argv[1] if len(sys.argv) > 1 else \"list\"\nif op == \"list\":\n    print(json.dumps(catalog, ensure_ascii=False, indent=2))\n    sys.exit(0)\nmodel, version, runtime = (os.environ[k] for k in\n    (\"CBALL_MODEL_ID\", \"CBALL_MODEL_VERSION\", \"CBALL_RUNTIME_ID\"))\ncap = {\"chat\":\"chat\", \"transcribe\":\"transcription\", \"suggest\":\"segment_suggestions\"}[op]\nm = next((r for r in catalog if (r[\"id\"], r[\"model_version\"], r[\"runtime_id\"]) ==\n          (model, version, runtime)), None)\nif not m or m[\"ready\"] is not True or not m[\"capabilities\"].get(cap):\n    sys.exit(\"此版本或操作尚不可用，請核對模型目錄。\")\nidentity = dict(model=model, model_version=version)\nif op == \"chat\":\n    reply = api(\"POST\", \"chat/completions\", json={\n        **identity, \"messages\":[{\"role\":\"user\", \"content\":sys.argv[2]}]})\nelse:\n    path = Path(sys.argv[2])\n    with wave.open(str(path), \"rb\") as w:\n        seconds = w.getnframes() / w.getframerate()\n        if ((w.getframerate(), w.getnchannels(), w.getsampwidth()) != (16000, 1, 2)\n                or not 0 < seconds <= m[\"max_audio_seconds\"]):\n            sys.exit(\"請先轉換 WAV 或縮短錄音。\")\n    fields = dict(**identity, expected_runtime_id=runtime)\n    if op == \"transcribe\":\n        route = \"audio/transcriptions\"\n        fields[\"response_format\"] = \"verbose_json\"\n        if m[\"capabilities\"].get(\"der_segments\"):\n            if len(sys.argv) < 4:\n                sys.exit(\"此模型需要 DER JSON 檔，請提供 der.json。\")\n            spans = json.loads(Path(sys.argv[3]).read_text(encoding=\"utf-8\"))\n            if not isinstance(spans, list) or len(spans) > m[\"max_der_spans\"]:\n                sys.exit(\"請檢查 DER 分段格式及數量。\")\n            fields[\"segments\"] = json.dumps(spans)\n            if m[\"capabilities\"].get(\"native_sentences\"):\n                fields[\"segment_mode\"] = \"native_sentences\"\n    else:\n        route = \"audio/segment-suggestions\"\n        start, end, offset = map(float, sys.argv[3:6])\n        if not 0 <= offset <= start < end <= offset + seconds:\n            sys.exit(\"指定區間超出音檔。\")\n        fields.update(start_sec=start, end_sec=end, audio_offset_sec=offset)\n    with path.open(\"rb\") as f:\n        reply = api(\"POST\", route, data=fields, files={\"file\":(\"audio.wav\", f, \"audio/wav\")})\nif (reply[\"model\"], reply[\"model_version\"], reply[\"runtime_id\"]) != (model, version, runtime):\n    sys.exit(\"回應身分不符，請勿採用結果。\")\nprint(json.dumps(reply, ensure_ascii=False, indent=2))" + '\n```',
+    '## 5. 接到你的產品\n只顯示授權目錄內、能力相符的選項。保存已驗收的模型版本與 runtime_id。GET 和 POST 之間仍可能忙碌，成功後再比對身分。新版本先驗收，再更新設定。\n401 請檢查金鑰；403 請管理者調整 caller 授權；404 或 409 請核對固定版本與 runtime；413 請縮短音檔；422 請核對 WAV、DER 及區間。429 或 503 且 dispatched=false 時可稍候再查就緒狀態；逾時、斷線、502 或派送狀態不明時保留工作狀態，避免重複送出。'
+  ].join('\n\n');
+}
+function addDoc() {
+  return "# 新增模型\n這份文件給維護 CBALL 供應端的人。若另一套系統只想使用現有模型，管理者在該系統的 caller 授權清單加入模型 ID 即可。\n\n## 交給維護者的資料\n模型名稱與用途、來源及使用授權、固定版本、語言、輸入與輸出格式、所需能力、權重格式與位置、推論套件與版本、預估 GPU 記憶體，以及可用於驗收的一筆資料。另列出要開放給哪些系統。\n\n## 1. 選擇推論環境\n普通 Whisper（faster_whisper）需要完整 CTranslate2 模型及 tokenizer，釘選 faster-whisper、ctranslate2。\n微調 All19（all19_hf）需要核准的 NeuroAI adapter 與模型目錄，釘選 torch、transformers、safetensors。\nGemma GGUF（llama_cpp）使用相容的 llama-cpp-python，manifest 指定 entrypoint、context_length。5090 測試入口的 Gemma 使用專用 llama-server adapter。\n若是不同架構，先實作對應的 worker adapter 與能力驗證，再登錄。\n\n## 2. 固定模型身分\n把權重唯讀掛載。另建 UTF-8 manifest，記錄 model、backend、files（每個相對路徑與 SHA-256）、packages（確切版本）。以 manifest 原始 bytes 的 SHA-256 作 model_version；為這份模型搭配的 runtime 映像、參數及硬體配置指定 runtime_id。\n\n## 3. 登錄部署，開放給指定系統\n以下是 gateway.json 的合併範例。用實際部署資料取代角括號，保留既有的 clients 與 deployments。caller 與 worker 使用各自的私有憑證檔，透過安全管道交付 caller 憑證。\n```json\n{\n  \"port\": 8000,\n  \"clients\": {\n    \"meeting-app\": {\"token_file\": \"/run/secrets/meeting-app\", \"models\": [\"lab-whisper\"]}\n  },\n  \"deployments\": [{\n    \"binding\": {\n      \"model\": \"lab-whisper\",\n      \"model_version\": \"<manifest 的 64 位 SHA-256>\",\n      \"runtime_id\": \"<部署 ID>\",\n      \"backend\": \"faster_whisper\"\n    },\n    \"port\": 18091,\n    \"token_file\": \"/run/secrets/whisper-worker\"\n  }]\n}\n```\nworker.json 使用相同的 binding、port、token_file，另填 assets、manifest、active_file 的絕對路徑。預留模型、暫存檔、顯存與執行槽；在相同 loopback 網路命名空間依序啟動 worker 和 gateway。\n```sh\npython -m worker.cball_worker worker.json\nuv run --locked modelctl cball-api --config gateway.json\n```\n\n## 4. 驗收與交接\n以新系統的 caller 金鑰 GET /models，核對它獲准的模型、固定版本、能力和 ready。用核准的文字或錄音執行一次，核對回傳的 model、model_version、runtime_id 與實際結果，並確認未授權模型無法呼叫。\n交付 API base、模型清單、固定版本、使用限制與「模型使用」文件。升級時通知使用方測試並更新版本釘選；撤銷時移除該 caller 的授權並依部署流程套用。供應端完整設定見 selfhost-models 的 cball 分支 docs/cball.md。";
+}
+function showDocument(text) {
+  const view = el('docPreview');
+  view.replaceChildren();
+  let code = null;
+  for (const line of text.split('\n')) {
+    if (line.startsWith('```')) {
+      if (code) code = null;
+      else { code = node('pre', ''); view.append(code); }
+    } else if (code) code.append(document.createTextNode(line + '\n'));
+    else if (line.startsWith('## ')) view.append(node('h3', line.slice(3)));
+    else if (line && !line.startsWith('# ')) view.append(node('p', line));
+  }
+  view.scrollTop = 0;
+}
+let documentRevision = 0;
+async function copyDocument() {
+  const revision = documentRevision;
+  const button = el('again');
+  button.disabled = true;
+  try {
+    await navigator.clipboard.writeText(el('docText').value);
+    if (revision !== documentRevision) return;
+    button.textContent = '✓ 已複製';
+    button.classList.add('copied');
+    el('docStatus').textContent = '';
+  } catch {
+    if (revision !== documentRevision) return;
+    button.textContent = '複製全文';
+    button.classList.remove('copied');
+    el('docPreview').hidden = true;
+    el('docText').hidden = false;
+    el('docText').focus();
+    el('docText').select();
+    el('docStatus').textContent = '請手動複製已選取的全文。';
+  } finally {
+    if (revision === documentRevision) button.disabled = false;
+  }
+}
+function writeDoc(title, text) {
+  documentRevision++;
+  const button = el('again');
+  button.disabled = false;
+  button.textContent = '複製全文';
+  button.classList.remove('copied');
+  el('docTitle').textContent = title;
+  el('docText').value = text;
+  el('docText').hidden = true;
+  el('docPreview').hidden = false;
+  el('docStatus').textContent = '';
+  showDocument(text);
+  el('docDialog').showModal();
+}
+el('useDoc').onclick=()=>writeDoc('模型使用',useDoc()); el('addDoc').onclick=()=>writeDoc('新增模型',addDoc()); el('again').onclick=copyDocument; el('closeDoc').onclick=()=>el('docDialog').close();
+el('refresh').onclick=loadModels;
+loadModels();
+</script></body></html>

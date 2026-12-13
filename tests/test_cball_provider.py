@@ -110,7 +110,9 @@ def test_four_routes_and_management(api):
     catalog = api.http.get("models").json()["data"]
     assert all(row["ready"] is True for row in catalog)
     assert catalog[0]["runtime_id"] == FIX["runtime_id"]
-    assert "複製「新增模型」" in api.http.get(api.url.removesuffix("/v1")).text
+    page = api.http.get(api.url.removesuffix("/v1")).text
+    for label in ("文件＆使用方法", "模型使用", "新增模型", "現場錄音", "匯入音檔"):
+        assert label in page
     chat = api.http.post(lab.CHAT, json={"model": "fixture-chat", "model_version": "a"*64,
                                         "messages": [{"role": "user", "content": "test"}]})
     assert chat.json()["choices"][0]["message"]["content"] == "OK"
