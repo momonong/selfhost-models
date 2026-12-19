@@ -26,7 +26,7 @@ from urllib.parse import quote, unquote
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from selfhost_models.h3_media import MAX_VIDEO_REQUEST, decode_guide
+from selfhost_models.h3_media import MAX_SECONDS, MAX_VIDEO_REQUEST, decode_guide, segment_lengths
 
 LOOPBACK = "127.0.0.1"
 MODELS_PATH = "/v1/models"
@@ -189,7 +189,7 @@ class Upstream:
             headers["Accept"] = "video/mp4"
         body = None
         if payload is not None:
-            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            body = json.dumps(payload, ensure_ascii=path == "/videos").encode("utf-8")
             headers["Content-Type"] = "application/json"
         connection = http.client.HTTPConnection(LOOPBACK, self.port, timeout=timeout)
         deadline = time.monotonic() + timeout
@@ -628,11 +628,17 @@ def video_job(data, expected_id=None, *, dispatched=False):
             or data.get("model") != VIDEO_MODEL or data.get("status") not in VIDEO_STATUSES):
         raise upstream_error(dispatched=dispatched)
     result = {"id": job_id, "model": VIDEO_MODEL, "status": data["status"]}
+    progress = data.get("progress")
+    if result["status"] == "in_progress" and isinstance(progress, dict):
+        done, total = progress.get("completed_segments"), progress.get("total_segments")
+        if (type(done) is int and type(total) is int and 0 <= done <= total
+                and 2 <= total <= len(segment_lengths(MAX_SECONDS))):
+            result["progress"] = {"completed_segments": done, "total_segments": total}
     metrics = data.get("metrics")
     if result["status"] == "completed" and isinstance(metrics, dict):
         frames, elapsed = metrics.get("frames"), metrics.get("generation_ms")
-        if (type(frames) is int and 48 <= frames <= 360 and metrics.get("fps") == 24
-                and type(elapsed) is int and 0 < elapsed <= 4_000_000):
+        if (type(frames) is int and 48 <= frames <= MAX_SECONDS * 24 and metrics.get("fps") == 24
+                and type(elapsed) is int and 0 < elapsed <= 22_000_000):
             result["metrics"] = {"frames": frames, "fps": 24, "generation_ms": elapsed}
     return result
 
@@ -660,7 +666,7 @@ class VideoBackend:
             if disconnected():
                 return None
             try:
-                with self.upstream.response("POST", "/videos", self.control_timeout, data,
+                with self.upstream.response("POST", "/videos", max(30, self.control_timeout), data,
                                             before_send=before_send, owner=owner) as response:
                     if response.status == 503:
                         forget()
@@ -950,6 +956,7 @@ class BoundedServer(ThreadingHTTPServer):
 
     def __init__(self, port, handler):
         self.slots = threading.BoundedSemaphore(16)
+        self.video_upload = threading.Lock()
         super().__init__((LOOPBACK, port), handler)
 
     def process_request(self, request, client_address):
@@ -1101,6 +1108,22 @@ class LocalHandler(BaseHTTPRequestHandler):
         except OSError:
             return True
 
+    @contextmanager
+    def video_submission(self):
+        # Bound memory on HP and extend the body deadline only after authentication.
+        if not self.server.video_upload.acquire(blocking=False):
+            raise video_busy()
+        try:
+            self.ingress.cancel()
+            self.connection.settimeout(30)
+            self.ingress = threading.Timer(100, interrupt_socket, (self.connection,))
+            self.ingress.daemon = True
+            self.ingress.start()
+            yield
+        finally:
+            self.ingress.cancel()
+            self.server.video_upload.release()
+
     def read_body(self, limit=MAX_BODY):
         values = self.headers.get_all("Content-Length", [])
         encodings = self.headers.get_all("Transfer-Encoding", [])
@@ -1124,7 +1147,8 @@ class LocalHandler(BaseHTTPRequestHandler):
         # Caddy's HTTP/1.1 transport can preserve chunked framing. Bound decoded
         # data and framing separately, and require a simple terminator.
         body = bytearray()
-        for chunks in range(MAX_CHUNKS + 1):
+        max_chunks = 8192 if limit == MAX_VIDEO_REQUEST else MAX_CHUNKS
+        for chunks in range(max_chunks + 1):
             line = self.rfile.readline(11)
             if not re.fullmatch(rb"[0-9a-fA-F]{1,8}\r\n", line):
                 raise ApiError(400, "invalid_request", "Invalid chunked body framing.")
@@ -1133,7 +1157,7 @@ class LocalHandler(BaseHTTPRequestHandler):
                 if self.rfile.read(2) != b"\r\n":
                     raise ApiError(400, "invalid_request", "Chunked body trailers are unsupported.")
                 return bytes(body)
-            if len(body) + length > limit or chunks == MAX_CHUNKS:
+            if len(body) + length > limit or chunks == max_chunks:
                 raise ApiError(413, "body_too_large", "The chunked JSON body exceeds its limits.")
             chunk = self.rfile.read(length)
             if len(chunk) != length or self.rfile.read(2) != b"\r\n":
@@ -1216,7 +1240,11 @@ class GatewayHandler(LocalHandler):
             if video_path:
                 if VIDEO_MODEL not in allowed:
                     raise forbidden()
-                self.video_request(caller, video_path)
+                if method == "POST":
+                    with self.video_submission():
+                        self.video_request(caller, video_path)
+                else:
+                    self.video_request(caller, video_path)
                 return
             if method == "GET":
                 self.ingress.cancel()
@@ -1378,7 +1406,7 @@ class GatewayHandler(LocalHandler):
             prompt = data.get("prompt")
             seconds = data.get("duration_seconds", 10)
             if (data.keys() - {"duration_seconds", "guide"} != {"model", "prompt", "accept_h3_license"}
-                    or type(seconds) is not int or not 2 <= seconds <= 15 or data["model"] != VIDEO_MODEL
+                    or type(seconds) is not int or not 2 <= seconds <= MAX_SECONDS or data["model"] != VIDEO_MODEL
                     or not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 2000):
                 raise ValueError("invalid video request")
             if "guide" in data:

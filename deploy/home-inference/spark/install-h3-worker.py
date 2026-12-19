@@ -17,6 +17,10 @@ PRE_GUIDES = {
     "h3-render.py": "c9521076c539ab62e1057b16f082c6a9b22e64ae5d03887e8b84191ffccfe767",
     "selfhost-h3.service": "2ed5221c07b31d22ee65ec1c26a41025d854320cce5971f32f995e8c3fa87f5b",
 }
+PRE_KEYFRAMES = {
+    "h3-render.py": "582c6dda65946fb7ce1c2f4e024766f4892c51ee534b60f9bdd7013bea90f49a",
+    "h3_media.py": "0f6c306fb9c1c5aa5d4128569346e291e1a421050f50f3ed48841f6674e2a19f",
+}
 PRE_VIDEO_CONNECTION = "20a309ca4d3c684f98350b3f348ca58f03c005c45b335411d50dd11c639c458f"
 
 
@@ -63,7 +67,7 @@ def main():
                 old = target.read_bytes()
                 if old == new:
                     continue
-                pins = {PRE_GUIDES.get(name)}
+                pins = {PRE_GUIDES.get(name), PRE_KEYFRAMES.get(name)}
                 if name == "worker-connection.py":
                     pins.add(PRE_VIDEO_CONNECTION)
                 if name == "h3-service.py":

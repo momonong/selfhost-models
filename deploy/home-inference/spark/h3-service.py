@@ -19,7 +19,7 @@ import uuid
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from h3_media import MAX_VIDEO_REQUEST, decode_guide
+from h3_media import MAX_SECONDS, MAX_VIDEO_REQUEST, decode_guide, segment_lengths
 
 APP = Path.home() / ".local/share/momonong-selfhost"
 CONFIG = Path.home() / ".config/momonong-selfhost"
@@ -136,6 +136,7 @@ class Jobs:
             for (job_id,) in expired:
                 self.path(job_id).unlink(missing_ok=True)
                 self.path(job_id, partial=True).unlink(missing_ok=True)
+                self.path(job_id, partial=True).with_suffix(".progress").unlink(missing_ok=True)
                 db.execute("DELETE FROM video_metrics WHERE job_id=?", (job_id,))
                 db.execute("DELETE FROM jobs WHERE id=?", (job_id,))
 
@@ -153,6 +154,14 @@ class Jobs:
     def describe(self, owner, job_id):
         status = self.lookup(owner, job_id)
         result = public(job_id, status)
+        if status == "in_progress":
+            path = self.path(job_id, partial=True).with_suffix(".progress")
+            try:
+                done, total = map(int, path.read_text().split())
+            except FileNotFoundError:
+                pass
+            else:
+                result["progress"] = {"completed_segments": done, "total_segments": total}
         if status == "completed":
             with self.connect() as db:
                 data = db.execute("SELECT frames, elapsed_ms FROM video_metrics WHERE job_id=?", (job_id,)).fetchone()
@@ -167,7 +176,7 @@ class Jobs:
                 or len(payload["prompt"]) > MAX_PROMPT):
             raise Failure(400, "invalid_video_request")
         seconds = payload.get("duration_seconds", 10)
-        if type(seconds) is not int or not 2 <= seconds <= 15:
+        if type(seconds) is not int or not 2 <= seconds <= MAX_SECONDS:
             raise Failure(400, "invalid_video_request")
         if "guide" in payload:
             try:
@@ -185,7 +194,7 @@ class Jobs:
             self.prune()
             with self.connect() as db:
                 count = db.execute("SELECT count(*) FROM jobs").fetchone()[0]
-                if count >= 64 or shutil.disk_usage(self.state).free < MAX_VIDEO * 2:
+                if count >= 64 or shutil.disk_usage(self.state).free < MAX_VIDEO * (8 if seconds > 15 else 2):
                     raise Failure(503, "video_storage_full")
             if self.admit:
                 self.admit(self.key)
@@ -220,7 +229,8 @@ class Jobs:
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                   start_new_session=True) as process:
                 try:
-                    process.communicate(json.dumps(request).encode(), timeout=3600)
+                    timeout = min(21600, 3600 + (len(segment_lengths(seconds)) - 1) * 900)
+                    process.communicate(json.dumps(request).encode(), timeout=timeout)
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
@@ -246,6 +256,7 @@ class Jobs:
         finally:
             try:
                 partial.unlink(missing_ok=True)
+                partial.with_suffix(".progress").unlink(missing_ok=True)
             finally:
                 lock.close()
 
@@ -304,7 +315,7 @@ class Handler(BaseHTTPRequestHandler):
             owner = owners[0]
             if self.path == "/videos" and self.command == "POST":
                 lengths = self.headers.get_all("Content-Length", [])
-                if (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,7}", lengths[0])
+                if (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,8}", lengths[0])
                         or self.headers.get("Transfer-Encoding") or int(lengths[0]) > MAX_VIDEO_REQUEST):
                     raise Failure(400, "invalid_body")
                 try:

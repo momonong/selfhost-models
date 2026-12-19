@@ -581,12 +581,19 @@ class GatewayContract(unittest.TestCase):
 
     def test_guided_video_reaches_worker_only_with_valid_bounded_media(self):
         data = base64.b64encode(bytes(512 * 288 * 3)).decode()
+        image = {"kind": "image", "data": data}
         for guide in (None, {"kind": "image", "data": data[4:]}, {"kind": "file", "data": data},
+                      image | {"mode": "pair"}, image | {"mode": "pair", "last_data": data[:-4]},
+                      image | {"mode": "last", "last_data": data}, image | {"mode": ["first"]},
+                      image | {"mode": "other"}, image | {"mode": None},
+                      {"kind": "audio", "mode": "last", "data": "AAAA" * 16000},
                       {"kind": "audio", "data": "!" * 64000}):
             self.assert_error(self.request("POST", VIDEOS, data=VIDEO_BODY | {"guide": guide}), 400, "invalid_request")
         self.assertEqual(self.video.calls, [])
-        payload = VIDEO_BODY | {"guide": {"kind": "image", "data": data}}
-        self.assertEqual(self.request("POST", VIDEOS, data=payload)[0], 202)
+        for fields in ({}, {"mode": "first"}, {"mode": "last"}, {"mode": "reference"},
+                       {"mode": "pair", "last_data": data}):
+            payload = VIDEO_BODY | {"guide": image | fields}
+            self.assertEqual(self.request("POST", VIDEOS, data=payload)[0], 202)
 
     def test_video_requires_auth_and_explicit_license_before_dispatch(self):
         self.assert_error(self.request("POST", VIDEOS, None, VIDEO_BODY), 401, "unauthorized")
@@ -758,8 +765,25 @@ class GatewayContract(unittest.TestCase):
             self.assert_error(self.chat(stream=True, stream_options=invalid), 400, "invalid_request")
         self.assert_error(self.chat(stream_options={"include_usage": True}), 400, "invalid_request")
 
+    def test_long_audio_and_progress(self):
+        audio = {"kind": "audio", "data": "AAAA" * 16000}
+        for extra in ({"usage": "other"}, {"usage": "reference", "encoding": "mp3"},
+                      {"usage": "soundtrack", "encoding": "mp3"}, {"encoding": "wav"}):
+            self.assert_error(self.request("POST", VIDEOS, data=VIDEO_BODY | {"guide": audio | extra}),
+                              400, "invalid_request")
+        for usage in ("soundtrack", "reference"):
+            data = VIDEO_BODY | {"duration_seconds": 300, "guide": audio | {"usage": usage}}
+            status, job, _ = self.request("POST", VIDEOS, data=data)
+            self.assertEqual(status, 202)
+        progress = {"completed_segments": 12, "total_segments": 20}
+        running = job | {"status": "in_progress", "progress": progress | {"private": "drop"}}
+        self.assertEqual(gateway.video_job(running)["progress"], progress)
+        self.assertNotIn("progress", gateway.video_job(running | {"progress": {"completed_segments": 21}}))
+        metrics = {"fps": 24, "frames": 7200, "generation_ms": 6450000}
+        self.assertEqual(gateway.video_job(job | {"status": "completed", "metrics": metrics})["metrics"], metrics)
+
     def test_video_duration_and_safe_metrics(self):
-        for value in (True, None, 0, 1, 16, "5", 5.5):
+        for value in (True, None, 0, 1, 301, "5", 5.5):
             self.assert_error(self.request("POST", VIDEOS, data=VIDEO_BODY | {"duration_seconds": value}),
                               400, "invalid_request")
         self.assertFalse(self.video.calls)

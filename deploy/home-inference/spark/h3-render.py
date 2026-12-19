@@ -17,7 +17,7 @@ import time
 import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from h3_media import AUDIO_RATE, MAX_VIDEO_REQUEST, decode_guide
+from h3_media import AUDIO_RATE, MAX_SECONDS, MAX_VIDEO_REQUEST, decode_guide, segment_lengths
 
 
 RUNTIME = Path.home() / '.local/share/momonong-selfhost/h3/runtime'
@@ -26,6 +26,7 @@ PYTHON = RUNTIME / 'venv/bin/python'
 WEIGHTS = (Path.home() / '.cache/huggingface/hub/models--Comfy-Org--MiniMax-H3/snapshots'
            / '4b53a35191437de05370da548e59aeabe2a5a09a')
 UNET = 'minimax_h3_fl2va_pruned_int8_convrot.safetensors'
+REFERENCE_MODEL = 'minimax_h3_ref2va_pruned_int8_convrot.safetensors'
 CLIP = 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors'
 VIDEO_VAE = 'minimax_h3_video_vae_int8_convrot.safetensors'
 AUDIO_VAE = 'minimax_h3_audio_vae_fp32.safetensors'
@@ -49,8 +50,8 @@ def read_request(stream):
     if not prompt or len(prompt) > MAX_PROMPT or '\0' in prompt:
         raise RenderError('prompt must contain 1 to 2000 characters')
     seconds = payload.get('duration_seconds', 10)
-    if type(seconds) is not int or not 2 <= seconds <= 15:
-        raise RenderError('duration_seconds must be an integer from 2 to 15')
+    if type(seconds) is not int or not 2 <= seconds <= MAX_SECONDS:
+        raise RenderError('duration_seconds must be an integer from 2 to 300')
     return prompt, seconds, payload.get("guide")
 
 
@@ -66,12 +67,15 @@ def workflow(prompt, seconds, kind=None):
                   f'{descriptions[1]} Generate the requested sounds in sync with the scene.\n'
                   f'{descriptions[2]} Include music only if the scene description requests it.')
 
+    if kind == 'reference' and '<Picture 1>' not in prompt:
+        prompt = prompt.replace(descriptions[0], f'{descriptions[0]} Use <Picture 1> as the visual reference.', 1)
+
     def node(class_type, **inputs):
         return {'class_type': class_type, 'inputs': inputs}
 
-    # The fixed text-to-video path of the official ComfyUI FL2VA template, without its optional LoRA.
+    # The two H3 paths share the text encoder, VAEs and sampler.
     graph = {
-        '1': node('UNETLoader', unet_name=UNET, weight_dtype='default'),
+        '1': node('UNETLoader', unet_name=REFERENCE_MODEL if kind == 'reference' else UNET, weight_dtype='default'),
         '2': node('CLIPLoader', clip_name=CLIP, type='minimax', device='default'),
         '3': node('VAELoader', vae_name=VIDEO_VAE),
         '4': node('VAELoader', vae_name=AUDIO_VAE),
@@ -90,10 +94,17 @@ def workflow(prompt, seconds, kind=None):
                    **{'format.codec': 'h264'}),
     }
 
-
-    if kind == 'image':
+    if kind == 'reference':
         graph['15'] = node('LoadImage', image='guide.png')
-        graph['5']['inputs']['first_frame'] = ['15', 0]
+        graph['5']['class_type'] = 'MiniMaxH3ReferenceToVideo'
+        graph['5']['inputs'].update({'ref_images.ref_image_0': ['15', 0], 'ref_image_size': 'match'})
+    elif kind in ('first', 'last', 'pair'):
+        graph['15'] = node('LoadImage', image='guide.png')
+        field = 'last_frame' if kind == 'last' else 'first_frame'
+        graph['5']['inputs'][field] = ['15', 0]
+        if kind == 'pair':
+            graph['16'] = node('LoadImage', image='last.png')
+            graph['5']['inputs']['last_frame'] = ['16', 0]
     elif kind in ('video', 'audio'):
         inputs = {'positive': ['5', 0], 'latent': ['5', 1], 'frame_idx': 0}
         if kind == 'video':
@@ -112,17 +123,24 @@ def write_guide(directory, guide, seconds):
     raw = decode_guide(guide, seconds)
     kind = guide['kind']
     if kind == 'audio':
-        with wave.open(str(directory / 'guide.wav'), 'wb') as audio:
-            audio.setparams((1, 2, AUDIO_RATE, 0, 'NONE', ''))
-            audio.writeframes(raw)
+        write_audio(directory / 'guide.wav', raw)
+    elif kind == 'image':
+        mode = guide.get('mode', 'first')
+        if mode == 'pair':
+            raw, last = raw
+            write_rgb(directory / 'last.png', last, WIDTH, HEIGHT, 1)
+        write_rgb(directory / 'guide.png', raw, WIDTH, HEIGHT, 1)
+        return mode
     else:
-        image = kind == 'image'
-        target = directory / ('guide.png' if image else 'guide.mp4')
-        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-n', '-f', 'rawvideo',
-                        '-pixel_format', 'rgb24', '-video_size', '512x288' if image else '160x90',
-                        '-framerate', '24', '-i', 'pipe:0', '-frames:v', '1' if image else '22',
-                        '-threads', '1', target], input=raw, capture_output=True, timeout=20, check=True)
+        write_rgb(directory / 'guide.mp4', raw, 160, 90, 22)
     return kind
+
+
+def write_rgb(target, raw, width, height, frames):
+    subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-n', '-f', 'rawvideo',
+                    '-pixel_format', 'rgb24', '-video_size', f'{width}x{height}',
+                    '-framerate', str(FPS), '-i', 'pipe:0', '-frames:v', str(frames),
+                    '-threads', '1', target], input=raw, capture_output=True, timeout=20, check=True)
 
 
 def request(port, path, payload=None):
@@ -189,8 +207,8 @@ def server(work, *, cpu):
                     worker.wait()
 
 
-def generate(port, worker, prompt, seconds, kind=None):
-    status, submitted = request(port, '/prompt', {'prompt': workflow(prompt, seconds, kind)})
+def generate(port, worker, graph):
+    status, submitted = request(port, '/prompt', {'prompt': graph})
     if status != 200:
         bad_nodes = submitted.get('node_errors', {})
         indices = ','.join(name for name in bad_nodes if re.fullmatch(r'[0-9]{1,3}', name))
@@ -218,8 +236,8 @@ def generate(port, worker, prompt, seconds, kind=None):
     raise RenderError('local generation exceeded its time limit')
 
 
-def validate_graph(port):
-    graph = workflow('Local CPU validation.', 10)
+def validate_graph(port, kind=None):
+    graph = workflow('Local CPU validation.', 10, kind)
     # Removing one required output field forces validation to finish without enqueuing work.
     del graph['14']['inputs']['filename_prefix']
     status, result = request(port, '/prompt', {'prompt': graph})
@@ -232,10 +250,17 @@ def validate_graph(port):
         raise RenderError(f'local H3 graph failed CPU validation ({status}; nodes {nodes or "unknown"})')
 
 
-def trim_output(source, video, seconds):
-    # Re-encode to cut at the requested frame, including when it is not a key frame.
+def trim_output(source, video, seconds, kind=None):
+    filters = []
+    frames = seconds * FPS
+    native = native_frames(seconds)
+    if kind in ('last', 'pair') and native > frames:
+        # Map both endpoints onto the output grid. Trimming the tail loses the last keyframe.
+        scale = f'{frames - 1}/{native - 1}'
+        select = f"select='gt(floor(n*{scale}),floor((n-1)*{scale}))',setpts=N/({FPS}*TB)"
+        filters = ['-vf', select, '-af', f'atempo={native / frames},apad']
     subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-n', '-i', source,
-                    '-map', '0:v:0', '-map', '0:a:0', '-map_metadata', '-1', '-t', str(seconds),
+                    '-map', '0:v:0', '-map', '0:a:0', '-map_metadata', '-1', *filters, '-t', str(seconds),
                     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '15', '-pix_fmt', 'yuv420p',
                     '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', video],
                    check=True, capture_output=True, timeout=90)
@@ -254,6 +279,116 @@ def check_output(video, seconds):
         raise RenderError('rendered MP4 failed its duration check')
 
 
+def segment_graph(prompt, duration, kind, index, count, audio_name=None):
+    # Each continuation uses the exported last frame, not the original start image.
+    final = index == count - 1
+    last = final and kind in ('last', 'pair')
+    opening = kind if index == 0 else None
+    if kind in ('last', 'pair') and not final:
+        opening = 'first' if index == 0 and kind == 'pair' else None
+    if kind == 'audio':
+        opening = 'audio' if audio_name else None
+    graph = workflow(prompt, duration, opening)
+    graph['6']['inputs']['noise_seed'] = index + 1
+    if audio_name:
+        graph['15']['inputs']['audio'] = audio_name
+    if index:
+        graph['18'] = {'class_type': 'LoadImage', 'inputs': {'image': f'continue-{index}.png'}}
+        graph['5']['inputs']['first_frame'] = ['18', 0]
+        if last:
+            end = 'last.png' if kind == 'pair' else 'guide.png'
+            graph['19'] = {'class_type': 'LoadImage', 'inputs': {'image': end}}
+            graph['5']['inputs']['last_frame'] = ['19', 0]
+    return graph
+
+
+def write_audio(path, samples):
+    with wave.open(str(path), 'wb') as audio:
+        audio.setparams((1, 2, AUDIO_RATE, 0, 'NONE', ''))
+        audio.writeframes(samples)
+
+
+def soundtrack_file(work, guide, seconds, samples):
+    target = work / 'music.wav'
+    if guide.get('encoding') == 'mp3':
+        # No probing of containers or external files. Decode only bounded Layer III audio.
+        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'pipe',
+                        '-f', 'mp3', '-c:a', 'mp3float', '-i', 'pipe:0', '-map', '0:a:0',
+                        '-vn', '-map_metadata', '-1', '-t', str(seconds), '-ac', '2', '-ar', '44100',
+                        '-c:a', 'pcm_s16le', target], input=samples, capture_output=True, timeout=45, check=True)
+        if target.stat().st_size < 88200:
+            raise RenderError('soundtrack is too short')
+    else:
+        write_audio(target, samples)
+    return target
+
+
+def assemble(work, clips, seconds, soundtrack):
+    if len(clips) == 1 and not soundtrack:
+        return clips[0]
+    manifest = work / 'segments.txt'
+    manifest.write_text(''.join(f'file {clip.name}\n' for clip in clips))
+    music = ['-i', soundtrack] if soundtrack else []
+    target = work / 'export.mp4'
+    # Re-clock AAC at the seams. Limit the peak bitrate to fit the 64 MiB delivery budget.
+    subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-n', '-f', 'concat', '-safe', '1',
+                    '-i', manifest, *music, '-map', '0:v:0', '-map', '1:a:0' if music else '0:a:0',
+                    '-map_metadata', '-1', '-vf', 'setpts=N/(24*TB)', '-af', 'aresample=async=1:first_pts=0,apad',
+                    '-t', str(seconds), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17',
+                    '-maxrate', '1450k', '-bufsize', '2900k', '-pix_fmt', 'yuv420p', '-r', '24',
+                    '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', target],
+                   check=True, capture_output=True, timeout=240)
+    return target
+
+
+def render_sequence(work, port, worker, prompt, seconds, guide, progress):
+    lengths = segment_lengths(seconds)
+    source = work / 'input'
+    clips, elapsed = [], 0
+    music = samples = kind = None
+    if guide and guide.get('kind') == 'audio':
+        samples = decode_guide(guide, seconds)
+        if guide.get('usage') == 'soundtrack':
+            music = soundtrack_file(work, guide, seconds, samples)
+            samples = None
+        else:
+            kind = 'audio'
+    elif guide is not None:
+        kind = write_guide(source, guide, seconds)
+    def publish(done):
+        if len(lengths) > 1:
+            temporary = work / 'progress'
+            temporary.write_text(f'{done} {len(lengths)}')
+            os.replace(temporary, progress)
+
+    publish(0)
+    for index, duration in enumerate(lengths):
+        audio_name = None
+        if samples:
+            chunk = samples[elapsed * AUDIO_RATE * 2:(elapsed + duration) * AUDIO_RATE * 2]
+            if chunk:
+                audio_name = f'audio-{index}.wav'
+                write_audio(source / audio_name, chunk.ljust(AUDIO_RATE, b'\0'))
+        graph = segment_graph(prompt, duration, kind, index, len(lengths), audio_name)
+        generate(port, worker, graph)
+        videos = list((work / 'output').glob('h3_*.mp4'))
+        if len(videos) != 1 or not videos[0].is_file():
+            raise RenderError('local generation did not leave exactly one MP4')
+        clip = work / f'clip-{index}.mp4'
+        trim_output(videos[0], clip, duration, 'pair' if len(lengths) > 1 else kind)
+        check_output(clip, duration)
+        videos[0].unlink()
+        clips.append(clip)
+        elapsed += duration
+        if index + 1 < len(lengths):
+            subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-n', '-i', clip,
+                            '-vf', f"select='eq(n,{duration * FPS - 1})'", '-frames:v', '1',
+                            '-threads', '1', source / f'continue-{index+1}.png'],
+                           check=True, capture_output=True, timeout=30)
+        publish(index + 1)
+    return assemble(work, clips, seconds, music)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_mutually_exclusive_group(required=True)
@@ -267,6 +402,9 @@ def main():
             prompt, seconds, guide = read_request(sys.stdin.buffer)
         if not (COMFY / 'main.py').is_file() or not PYTHON.is_file() or not WEIGHTS.is_dir():
             raise RenderError('the pinned runtime and weights must be installed')
+        reference = not args.check and isinstance(guide, dict) and guide.get('mode') == 'reference'
+        if reference and not (WEIGHTS / 'diffusion_models' / REFERENCE_MODEL).is_file():
+            raise RenderError('missing pinned reference model')
         for kind, name in (('diffusion_models', UNET), ('text_encoders', CLIP), ('vae', VIDEO_VAE), ('vae', AUDIO_VAE)):
             if not (WEIGHTS / kind / name).is_file():
                 raise RenderError(f'missing pinned weight for {kind}')
@@ -277,18 +415,21 @@ def main():
                 (work / item).mkdir()
             (work / 'models.yaml').write_text(json.dumps({'h3': {'base_path': str(WEIGHTS),
                 'diffusion_models': 'diffusion_models', 'text_encoders': 'text_encoders', 'vae': 'vae'}}))
-            kind = write_guide(work / 'input', guide, seconds) if not args.check and guide is not None else None
             with server(work, cpu=args.check) as (port, worker):
                 if args.check:
                     validate_graph(port)
-                    print('Pinned H3 files and all 14 local graph nodes passed CPU validation.')
+                    write_rgb(work / 'input/guide.png', bytes(WIDTH * HEIGHT * 3), WIDTH, HEIGHT, 1)
+                    write_rgb(work / 'input/last.png', bytes(WIDTH * HEIGHT * 3), WIDTH, HEIGHT, 1)
+                    validate_graph(port, 'pair')
+                    print('H3 base and keyframe graphs passed CPU validation.')
+                    if (WEIGHTS / 'diffusion_models' / REFERENCE_MODEL).is_file():
+                        validate_graph(port, 'reference')
+                        print('H3 reference graph passed CPU validation.')
+                    else:
+                        print('Optional Ref2VA weight absent. Reference mode unavailable.')
                     return
-                generate(port, worker, prompt, seconds, kind)
-            videos = list((work / 'output').glob('h3_*.mp4'))
-            if len(videos) != 1 or not videos[0].is_file():
-                raise RenderError('local generation did not leave exactly one MP4')
-            exported = work / 'export.mp4'
-            trim_output(videos[0], exported, seconds)
+                exported = render_sequence(work, port, worker, prompt, seconds, guide,
+                                           args.output.with_suffix('.progress'))
             check_output(exported, seconds)
             exported.chmod(0o600)
             os.link(exported, args.output)
