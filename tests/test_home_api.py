@@ -458,6 +458,38 @@ class GatewayContract(unittest.TestCase):
         self.assertEqual(self.qwen.calls + self.spark.calls + self.video.calls, [])
         self.assertEqual(self.chat(token="fixture-restricted-notes", key="original~key")[0], 200)
 
+    def test_expanded_notes_budget_is_private_and_counts_all_message_characters(self):
+        notes = "fixture-restricted-notes"
+        messages = [{"role": "system", "content": "整理"}, {"role": "user", "content": "卡" * 23998}]
+        payload = {"model": "Qwen/pinned", "stream": False, "max_completion_tokens": 1024, "messages": messages}
+        body = json.dumps(payload, ensure_ascii=False).encode()
+        self.assertGreater(len(body), 32 * 1024)
+        self.assert_error(self.request("POST", "/selfhost" + CHAT, notes, body), 413, "body_too_large")
+        self.assert_error(self.request("POST", CHAT, "fixture-client-integration", body), 413, "body_too_large")
+        medium = self.chat_body(messages=[{"role": "user", "content": "x" * 8001}])
+        self.assert_error(self.request("POST", "/selfhost" + CHAT, notes, medium), 400, "invalid_request")
+        self.assert_error(self.request("POST", CHAT, notes, body.ljust(128 * 1024 + 1)), 413, "body_too_large")
+        over = body.replace("整理".encode(), "再整理".encode())
+        self.assert_error(self.request("POST", CHAT, notes, over), 400, "invalid_request")
+        self.assertEqual(self.qwen.calls + self.spark.calls, [])
+
+        self.assertEqual(self.request("POST", CHAT, notes, body.ljust(128 * 1024))[0], 200)
+        sent = self.qwen.calls[-1][2]
+        self.assertEqual(sent["messages"], messages)
+        self.assertEqual(sent["max_tokens"], 1024)
+        self.assertEqual(self.request("POST", CHAT, notes, medium)[0], 200)
+
+    def test_chunked_notes_body_obeys_the_same_private_limit(self):
+        body = json.dumps(self.chat_body(messages=[{"role": "user", "content": "x" * 24000}])).encode()
+        token = "fixture-restricted-notes"
+        for length, expected in ((128 * 1024, 200), (128 * 1024 + 1, 413)):
+            data = body.ljust(length)
+            chunks = b"".join(b"%x\r\n" % len(part) + part + b"\r\n" for part in (data[:8192], data[8192:]))
+            response = self.request("POST", CHAT, token, chunks + b"0\r\n\r\n",
+                                    headers={"Transfer-Encoding": "chunked"})
+            self.assertEqual(response[0], expected)
+        self.assertEqual(len(self.qwen.calls), 1)
+
     def test_private_stream_uses_shared_qwen_with_schema_and_usage(self):
         token = "fixture-restricted-hub"
         schema = {"type": "json_schema", "json_schema": {"name": "fixture", "strict": True,
