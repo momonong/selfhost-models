@@ -5,7 +5,7 @@
 | API 模型 | 執行端 | 輸出 |
 | --- | --- | --- |
 | `qwen4-35b-a3b` | 桌機 llama.cpp b12973，單一推論槽 | 文字 |
-| `minimax-h3` | Spark FL2VA，獨佔影片工作槽 | MP4，含 AAC 音軌 |
+| `minimax-h3` | Spark FL2VA 或 Ref2VA，獨佔影片工作槽 | MP4，含 AAC 音軌 |
 
 ## 啟動與串接
 
@@ -37,9 +37,20 @@ uv run --locked modelctl home-api --config /path/to/home-api.json
 
 ## 影片引導素材
 
-在[正式工作台](https://momonong.me/selfhost/#video)填寫描述，可再選一個圖片、短片或音訊檔（最多 32 MiB、格式須可由瀏覽器解碼）。畫面置中裁成 16:9。圖片固定首幀，引導短片取開頭 22 幀的動作，音訊從開頭引導成片聲軌。原始檔名及檔案元資料留在瀏覽器。
+工作台可搭配圖片、短片或音訊，單檔上限分別為 32、128、96 MiB，須可由瀏覽器解碼。圖片預設保留全圖並用模糊背景補滿 16:9，也可選擇置中裁切。瀏覽器直接從預覽畫布讀取送出的像素。短片置中裁切後取開頭 22 幀，音訊可選保留原曲或參考聲音生成。網頁會移除完整 MP3 的首尾 ID3 標籤，其他素材送出解碼後的取樣或畫面。
 
-服務使用同一個 `POST /v1/videos`。省略 `guide` 時只使用文字。提供素材時，`guide` 含 `kind` 和 `data`，data 為標準 Base64 字串，整筆 UTF-8 JSON 最大 2 MiB。
+四種圖片模式需要工作台、API 與 Spark 同版支援。僅圖片接受 `guide.mode`。省略時沿用 `first`。
+
+| mode | data 的作用 | 其他欄位 |
+| --- | --- | --- |
+| `first` | 起始畫面 | 無 |
+| `last` | 結束畫面 | 無 |
+| `pair` | 起始畫面 | 必填 `last_data` 作為末圖，與首圖同格式 |
+| `reference` | Ref2VA 外觀參考，不指定首尾位置 | 可在提示詞中用 `<Picture 1>` 指出要參考的部分 |
+
+首末圖用於引導模型，細節可能改變。輸出時會保留模型生成的首尾畫格。參考模式需另備 [Ref2VA 權重](../deploy/home-inference/spark/h3-runtime.md)。
+
+服務使用同一個 `POST /v1/videos`。省略 `guide` 時只使用文字。提供素材時，`guide` 含 `kind` 和 `data`，data 為標準 Base64 字串，整筆 UTF-8 JSON 最大 16 MiB。
 
 | kind | Base64 前的資料 |
 | --- | --- |
@@ -47,13 +58,17 @@ uv run --locked modelctl home-api --config /path/to/home-api.json
 | `video` | 22 幀 160×90 RGB24，依 24 fps 順序串接，共 950,400 bytes |
 | `audio` | 16 kHz 單聲道 PCM signed 16-bit little endian，至少半秒，至多所選成片長度 |
 
+音訊的 `usage` 為 `reference` 時（省略的預設），以 PCM 參考聲音分段引導。選 `soundtrack` 會直接用音樂取代成片聲軌，可傳同格式 PCM 或另指定 `encoding: "mp3"`，提交去除 ID3 的 MPEG Layer III 音框（最多 12,400,000 bytes，標準 Base64）。音樂自開頭播放，超出成片長度會截短，不足補靜音，最終輸出 AAC。網頁預設保留原曲，可按「配合音訊長度」設定片長。
+
+超過 15 秒時，同一工作會均分為最多 20 段，每段以之前的末幀接續。首幀、參考圖與引導短片作用在第一段，末幀在最後一段。畫面或音效可能有接縫。用原工作 ID 查詢 `progress.completed_segments` 與 `progress.total_segments`。段數相等後還需合成，請等 `status` 為 `completed` 才下載。不要因長時間生成重送。以每 15 秒約需 314 秒推算，300 秒約需 105 分鐘。
+
 素材只供這一次生成使用。工作編號、擁有者隔離、下載與保留時間沿用既有契約。[正式 API 文件](https://momonong.me/selfhost/#reference)
 
 ## 資源與用量
 
 RTX 4090 上的 Qwen4 使用 39 層 GPU 運算、32,768 token 上下文及單一推論槽。多個本機呼叫者共用這個槽，閒置 120 秒可休眠。Spark 一次生成一支影片，忙碌時回應 503、`video_busy` 與 Retry-After。Notes 新的本機章節精修使用私有 `notes-chapters` 身分明確指定 Qwen4。
 
-文字串流可加上 `"stream_options":{"include_usage":true}`。消費端可從最後一個空 choices 事件讀取 token 數和 `timings`。讀題與生成時間可相加，模型載入與排隊不計入。H3 接受 2–15 的整數 `duration_seconds`，預設 10 秒。完成後從影片工作的 `metrics` 取得輸出幀數、幀率和生成時間。
+文字串流可加上 `"stream_options":{"include_usage":true}`。消費端可從最後一個空 choices 事件讀取 token 數和 `timings`。讀題與生成時間可相加，模型載入與排隊不計入。H3 影片服務接受 2–300 的整數 `duration_seconds`，預設 10 秒。完成後從影片工作的 `metrics` 取得輸出幀數、幀率和生成時間。
 
 私有的 `knowledge-hub` 身分必須在 `client_models` 明列唯一授權 `qwen4-35b-a3b`。它可從私有 `/v1` 傳送最高 256 KiB、128 則訊息、4,096 個輸出 token 的文字串流，支援 JSON Schema、JSON 物件與用量統計。模型本身的上下文上限仍適用。
 
@@ -61,7 +76,7 @@ RTX 4090 上的 Qwen4 使用 39 層 GPU 運算、32,768 token 上下文及單一
 
 - [桌機 Qwen4 unit](../deploy/home-inference/desktop/selfhost-qwen4.service) 保留 b12973、同一個固定 revision 的 GGUF、32,768 context、單槽、原生模型名與 `127.0.0.1:18591`。部署前從既有的 b12973 CUDA 12.8 發行包備妥兩個 runtime 目錄，放到 unit 指定的模型平台目錄。runtime 封包 SHA-256 為 `82b3f9079add7d141315bb194bd8b2e875b8c00f1960f9e16227be2a38733f36`，配套 cudart 封包為 `3e17b4e70e317ae2074fa100e1483526e9666b557eea2b7ec156a0f5d231738b`。兩份現行 client 金鑰由管理者私下配置到 unit 指定的不同檔案。使用模型既有快取。
 - 現行 Notes 的反向 tunnel 依賴 `notes-qwen4.service`。在核准切換時先核對 4090 的 GPU 程序與既有 modelctl 部署，排空請求，保存舊 unit、drop-in、enable 狀態及 tunnel 設定，停止舊 worker。將舊同名 unit 與其含 ExecStart 的 drop-in 移出 systemd 搜尋路徑，再安裝並 enable 新 unit。其 `Alias=notes-qwen4.service` 讓舊相依指向同一實例。為仍使用舊連線的 Notes 將 `notes-model-tunnel.service` 設為啟動目標的 wants 並啟動，取代舊 worker 的 Upholds。檢查 tunnel 的實際遠端埠、兩個 client 及匿名拒絕後，再調整 Notes 的 URL。需回復時停止新 worker，移除新 alias，恢復原 unit、drop-in、啟動關係及先前的 client 設定。
-- [Spark 影音執行端](../deploy/home-inference/spark/h3-runtime.md) 使用原有 FL2VA 與兩組 VAE，保留 `accelerator.lock`、原工作目錄、H3 owner key 與工作資料庫。文字 router 和章節借用已退役。
+- [Spark 影音執行端](../deploy/home-inference/spark/h3-runtime.md) 依圖片模式選擇 FL2VA 或 Ref2VA，兩者共用文字編碼器及兩組 VAE，保留 `accelerator.lock`、原工作目錄、H3 owner key 與工作資料庫。文字 router 和章節借用已退役。
 - HP 網站 repo 管 Caddy、SSH 轉送、網頁帳密與 cookie。發布前應排空推論與影片，保留可回復版本。驗收分別核對 Notes 合成章節、Qwen4 文字回答，以及每種素材的 H3 成品。
 
 ```sh

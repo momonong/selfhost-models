@@ -1,4 +1,4 @@
-"""Fetch only the four weights of the official ComfyUI MiniMax H3 T2V template."""
+"""Fetch the pinned H3 base weights or the optional reference model."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -22,18 +22,26 @@ WEIGHTS = (
 )
 
 
+REFERENCE = (
+    'diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors', 20970379616,
+    '9255f52b6677845ad238f20dfaafa94727053694127ab7f255c048f0f9365779',
+)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--hub', type=Path, required=True)
     parser.add_argument('--cache-helper', type=Path, default=Path(__file__).with_name('fetch-weights.py'))
+    parser.add_argument('--reference', action='store_true', help='Fetch only the optional Ref2VA model')
     args = parser.parse_args()
     if platform.node() != 'spark-server' or platform.machine() != 'aarch64':
         parser.error('Run on the ARM64 spark-server.')
     os.umask(0o077)
     hub = args.hub.resolve(strict=True)
     download = runpy.run_path(str(args.cache_helper.resolve(strict=True)))['download']
+    weights = (REFERENCE,) if args.reference else WEIGHTS
     with ThreadPoolExecutor(max_workers=3) as executor:
-        jobs = [executor.submit(download, hub, REPO, REVISION, weight) for weight in WEIGHTS]
+        jobs = [executor.submit(download, hub, REPO, REVISION, weight) for weight in weights]
         for job in jobs:
             job.result()
     print(hub / 'models--Comfy-Org--MiniMax-H3' / 'snapshots' / REVISION, flush=True)
