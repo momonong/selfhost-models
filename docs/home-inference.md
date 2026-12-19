@@ -35,6 +35,8 @@ uv run --locked modelctl home-api --config /path/to/home-api.json
 
 文字工作台支援 1–8 則訊息、合計 8,000 字元，非串流須指定 1–512 個輸出 token。串流可省略 `max_tokens`，每段最多 8,192 個 token，實際可用長度受模型上下文限制。讀取 SSE 的 `choices[0].delta.content`，收到 `finish_reason` 和 `[DONE]` 後才算該段結束。`length` 表示尚未完成，網頁會另起一個請求接續。私有 `/v1/chat/completions` 另接受 Qwen worker 的原生名稱及 `max_completion_tokens`（1–1024），用於既有 OpenAI 相容 client。兩種 token 欄位擇一。Notes 可把同機的 loopback 入口設為 base URL，以自己的服務憑證呼叫；業務資料和提示詞仍由 Notes 管理。
 
+已驗證的 `notes` 身分從 HP 私有 `/v1/chat/completions` 呼叫時，允許 1–8 則訊息，所有 `content` 合計最多 24,000 字元。整份 UTF-8 JSON 請求上限 128 KiB，包含模型、角色、欄位和跳脫字元。公開 `/selfhost/v1/chat/completions` 及一般文字用戶端維持 8,000 字元和 32 KiB。`notes-chapters`、Knowledge Hub 和既有模型授權各自沿用原契約。Qwen4 推論視窗仍為 32,768 tokens。
+
 ## 影片引導素材
 
 工作台可搭配圖片、短片或音訊，單檔上限分別為 32、128、96 MiB，須可由瀏覽器解碼。圖片預設保留全圖並用模糊背景補滿 16:9，也可選擇置中裁切。瀏覽器直接從預覽畫布讀取送出的像素。短片置中裁切後取開頭 22 幀，音訊可選保留原曲或參考聲音生成。網頁會移除完整 MP3 的首尾 ID3 標籤，其他素材送出解碼後的取樣或畫面。

@@ -51,6 +51,8 @@ MAX_BODY = 32 * 1024
 MAX_CHUNKS = 1024
 MAX_UPSTREAM_BODY = 256 * 1024
 MAX_TEXT = 8000
+NOTES_CHAT_BODY = 128 * 1024
+NOTES_CHAT_TEXT = 24_000
 TOKEN = re.compile(rb"[A-Za-z0-9._~+/-]{1,512}=*")
 REQUEST_KEY = re.compile(r"[A-Za-z0-9._~-]{1,128}")
 LOAD_WAIT_SECONDS = 5
@@ -355,7 +357,7 @@ class Config:
             raise ValueError("Gateway settings or bearer files could not be read.") from error
 
 
-def text_request(raw, *, native_qwen=None):
+def text_request(raw, *, native_qwen=None, character_limit=MAX_TEXT):
     # Existing local OpenAI clients use the worker's canonical ID and completion-token field.
     streaming = raw.get("stream", False)
     if type(streaming) is not bool:
@@ -379,7 +381,7 @@ def text_request(raw, *, native_qwen=None):
     if model not in PUBLIC_MODELS:
         raise ValueError("Choose one of the listed models.")
     maximum = bounded_integer(raw.get("max_tokens", maximum_limit if streaming else None), 1, maximum_limit)
-    messages = text_messages(raw, 8, MAX_TEXT)
+    messages = text_messages(raw, 8, character_limit)
     return model, maximum, messages
 
 
@@ -1258,9 +1260,13 @@ class GatewayHandler(LocalHandler):
                 demo.check()
             try:
                 native_qwen = self.server.qwen.config.model_ids[QWEN] if self.path == CHAT_PATH and isinstance(caller, str) else None
+                # Only the authenticated Notes service on the private chat route gets the larger input budget.
+                notes_chat = caller == "notes" and self.path == CHAT_PATH and not borrowing
                 limit = 66 * 1024 if borrowing or chapters else MAX_BODY
                 if private_stream:
                     limit = MAX_STREAM_REQUEST
+                elif notes_chat:
+                    limit = NOTES_CHAT_BODY
                 raw = self.read_body(limit)
                 if borrowing:
                     self.borrow_chat(raw, caller)
@@ -1277,7 +1283,8 @@ class GatewayHandler(LocalHandler):
                 elif private_stream:
                     alias, maximum, messages, structured = knowledge_request(raw)
                 else:
-                    alias, maximum, messages = text_request(raw, native_qwen=native_qwen)
+                    alias, maximum, messages = text_request(
+                        raw, native_qwen=native_qwen, character_limit=NOTES_CHAT_TEXT if notes_chat else MAX_TEXT)
                 if alias not in allowed:
                     raise forbidden()
             except (ValueError, RecursionError):
