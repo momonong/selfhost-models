@@ -2,6 +2,10 @@
 
 本分支從 `main@98c49ef` 建立。供應端沿用 home gateway 的 loopback listener、並行上限、Bearer 驗證、限時 HTTP transport 與回應格式。CBALL 有獨立的 CLI profile、模型清單、使用者授權與 worker。NeuroAI 保管個案、校稿與排程。
 
+## 實驗室工作站
+
+[工作站 175 的管理與接入](../deploy/cball/workstation/README.md) 說明正式環境、驗收紀錄和本機設定檔。NeuroAI 已經由專用私網共用 All19 和 Gemma。一般專案在工作台申請各自的 API Key，標籤只記錄歸屬。先查詢授權目錄，再核對選用模型的能力、版本、runtime 和 ready。
+
 ## 用合成資料核對
 
 從 repo 根目錄執行下列指令。測試啟動暫時的 gateway 和 worker，各自綁定隨機 loopback port，結束時關閉。fixture 記錄雙方使用的 2 秒 WAV 規格、模型身分、DER 與預期原生句列。測試過程產生專用憑證與音訊。模型運算由合成引擎替代。
@@ -16,7 +20,7 @@ uv run --locked pytest -q tests/test_cball_provider.py
 
 5090 Laptop 的手機工作台、Docker 映像與實際推論引擎見[筆電測試配置](../deploy/cball/laptop-preview/README.md)。工作台可選「匯入音檔」或「現場錄音」，錄好可試聽並切換 Whisper 模型比較。「文件＆使用方法」的「模型使用」會複製全目錄與其他系統使用專屬 caller 金鑰的程式範例；「新增模型」提供管理端登錄流程。
 
-所有機器請求帶 `Authorization: Bearer <專案憑證>`。瀏覽器工作台位於 `/selfhost`，輸入憑證後可選模型及固定版本、測試各項支援的操作，或複製接入與擴充說明。工作台只在當頁保存輸入。正式域名、反向代理、網路與部署屬個別環境配置。
+所有機器請求帶 `Authorization: Bearer <專案憑證>`。獨立測試工作台由使用者輸入憑證，僅當頁保存。175 的 `/selfhost/` 使用管理員登入與網站工作階段，瀏覽器不接收工作台服務憑證。工作站代理分別指定 public、studio、private 通道，閘道依通道核對權限。一般專案的金鑰不授予管理頁登入或私網存取。
 
 | 路由 | 契約 |
 |---|---|

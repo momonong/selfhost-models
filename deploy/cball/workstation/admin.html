@@ -1,0 +1,27 @@
+<section id="labels" class="panel manage" hidden>
+<p>同一個模型可以標記多組專案與使用者。標籤不會改變 API 存取權限。</p>
+<div class="listbar"><b id="modelCount"></b><label class="filter">部署狀態<select id="modelFilter"><option value="all">全部狀態</option><option value="registered">已登錄</option><option value="pending">尚未部署</option></select></label></div>
+<table id="modelList" aria-label="各模型的專案與使用者">
+<thead><tr><th scope="col">模型</th><th scope="col">專案</th><th scope="col">使用者</th><th scope="col">部署狀態</th><th scope="col">操作</th></tr></thead>
+</table><p id="noModels" hidden>沒有符合條件的模型。</p>
+<div class="related"><span>模型可在部署前先加上標籤。</span><button id="deployGuide">查看新增模型說明</button></div>
+</section>
+<section id="keys" class="panel manage" hidden>
+<p>每套服務使用自己的金鑰。只授權必要模型。輪替或撤銷後，舊金鑰無法發出新請求。</p>
+<div class="muted">內部服務 · NeuroAI 與管理工作台的憑證由主機管理，不可在此查看或撤銷。</div>
+<div id="keyList"></div></section>
+<section id="connect" class="panel manage" hidden>
+<p>從應用程式後端連線。先申請專案 API Key，再核對授權與模型版本。</p>
+<div class="muted"><b>HTTPS API Base</b><code>https://cball.computing.ncku.edu.tw/selfhost/v1</code></div>
+<div id="guides"></div>
+</section>
+<dialog id="editor" class="manage" aria-labelledby="editTitle">
+<form id="editing">
+<div class="dialog-heading"><h2 id="editTitle"></h2><button type="button" id="dismiss" class="dialog-close" aria-label="關閉"></button></div>
+<div id="fields"></div><div id="saveError" role="alert"></div>
+<div class="tools save"><button type="submit" id="applyEdit" class="primary">儲存</button></div></form></dialog>
+<dialog id="issued" class="manage" aria-labelledby="issuedTitle">
+<div class="dialog-heading"><h2 id="issuedTitle">請立即保存 API Key</h2><button type="button" id="doneKey" class="dialog-close" aria-label="關閉"></button></div>
+<p>只顯示這一次。請存入後端的秘密檔案，切勿貼給 AI、放進原始碼或前端。</p>
+<textarea id="issuedValue" readonly rows="3" autocomplete="off" aria-label="新金鑰"></textarea>
+<div class="tools"><button class="primary" id="copyKey">複製金鑰</button></div></dialog>

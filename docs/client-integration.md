@@ -1,5 +1,7 @@
 # Client 接入指南
 
+成大實驗室 CBALL 的工作站接入方式見 [175 管理與接入](../deploy/cball/workstation/README.md) 和 [模型 API 契約](cball.md)。此服務使用 `/selfhost/v1` 與專案專用憑證。其他服務請依下方各自的契約配置。
+
 桌機 Qwen4、Spark DeepSeek 和 H3 影片使用[家用模型 API 契約](home-inference.md)，可選擇指定模型與查詢影片工作。
 
 若服務擁有者明確提供 managed scheduler endpoint，durable jobs／catalog／WAV

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登入 · CBALL Selfhost</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f3;color:#163c34;font:16px/1.6 system-ui,"Microsoft JhengHei",sans-serif;min-height:100svh;display:grid;place-items:center;padding:22px}
+main{width:min(100%,418px)}.brand{display:flex;gap:12px;align-items:center;font-size:17px;letter-spacing:1px;font-weight:750;margin:0 0 25px}
+svg{background:#164b3e;border-radius:11px;padding:9px}
+form{padding:clamp(24px,6vw,36px);background:white;border-radius:20px;box-shadow:0 9px 32px #183f300b;border:1px solid #dfe8e1}
+h1{font-size:26px;margin:0 0 4px}p{color:#52665d;font-size:14px;margin:0 0 24px}
+label{display:block;font-size:14px;font-weight:650}input,button{border-radius:9px;width:100%;padding:12px;font:inherit}
+input{margin:6px 0 18px;border:1px solid #baccc5;background:#fafcfb}input:focus-visible{outline:2px solid #228361}
+button{cursor:pointer;background:#145743;color:white;border:0;font-weight:650;margin-top:5px}button:hover{background:#103e31}
+button:disabled{opacity:.65}output{display:block;font-size:14px;color:#9a3125}output:not(:empty){margin-top:15px}
+</style></head><body>
+<main><div class="brand"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#c9f8d8" stroke-width="2" stroke-linecap="round"><path d="M3 10v4m5-9v14m5-17v20m5-15v10m5-7v4"/></svg>CBALL SELFHOST</div>
+<form id="signin"><h1>登入管理工作台</h1><p>查看工作站部署、模型狀態與串接文件</p>
+<label>管理員帳號<input id="user" required autocomplete="username" maxlength="48" autocapitalize="none"></label>
+<label>密碼<input id="pw" type="password" required autocomplete="current-password" maxlength="256"></label>
+<button id="go">登入</button><output id="note" role="alert"></output></form></main>
+<script>
+const el=id=>document.getElementById(id);
+el('signin').onsubmit=async e=>{
+ e.preventDefault();el('go').disabled=true;el('note').textContent='';
+ try{
+  const r=await fetch('/selfhost/login',{method:'POST',headers:{'Content-Type':'application/json','X-Cball-Studio':'1'},body:JSON.stringify({user:el('user').value.trim(),password:el('pw').value}),redirect:'error'});
+  if(r.status===204){location.replace('/selfhost/');return}
+  el('note').textContent=({401:'帳號或密碼不正確。',429:'嘗試次數過多，請稍後再試。',503:'尚未設定管理員，請先在實驗室電腦執行設定腳本。'})[r.status]||'目前無法登入，請稍後再試。';
+ }catch{el('note').textContent='無法連線，請稍後再試。'}
+ finally{el('pw').value='';el('go').disabled=false}
+};
+</script></body></html>

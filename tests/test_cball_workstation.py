@@ -1,0 +1,79 @@
+"""Offline checks for the workstation sources. No live credentials or services."""
+import importlib.util
+import json
+import shutil
+import subprocess
+import sys
+from email.message import Message
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+STATION = ROOT / "deploy/cball/workstation"
+
+
+@pytest.fixture
+def registry(tmp_path):
+    spec = importlib.util.spec_from_file_location("station_registry", STATION / "registry.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.GATEWAY_CONFIG = tmp_path / "gateway.json"
+    module.ROOT = tmp_path
+    module.FILE = tmp_path / "state.json"
+    return module
+
+
+def test_per_project_keys_and_labels(registry):
+    data = registry.initial(["asr", "llm"])
+    assert data["tags"] == {}
+    pairs = [["Project A", "Reviewer A"], ["Project B", "Reviewer B"]]
+    registry.change(data, dict(action="tags", model="asr", pairs=pairs + pairs))
+    assert registry.view(data)["tags"]["asr"] == pairs
+
+    def auth(token):
+        headers = Message()
+        headers["Authorization"] = "Bearer " + token
+        return registry.authorize(headers)
+
+    token = registry.change(data, dict(action="create", name="fixture", models=["asr"]))
+    registry.save(data)
+    key_id = data["keys"][0]["id"]
+    assert token not in registry.FILE.read_text(encoding="utf-8")
+    assert "digest" not in registry.view(data)["keys"][0]
+    assert auth(token) == {"asr"}
+    registry.change(data, dict(action="scope", id=key_id, models=["llm"]))
+    registry.save(data)
+    assert auth(token) == {"llm"}
+    rotated = registry.change(data, dict(action="rotate", id=key_id))
+    registry.save(data)
+    assert auth(token) is None
+    assert auth(rotated) == {"llm"}
+    registry.change(data, dict(action="revoke", id=key_id))
+    registry.save(data)
+    assert auth(rotated) is None
+
+
+def test_workstation_build_with_only_tracked_files(tmp_path):
+    for name in ("build.py", "site.example.json", "admin.js", "admin.html", "overview.js",
+                 "overview.html", "workstation.css"):
+        shutil.copyfile(STATION / name, tmp_path / name)
+    cmd = [sys.executable, "-B", "build.py", str(ROOT / "selfhost_models/cball_ui.html")]
+    subprocess.run(cmd, cwd=tmp_path, check=True)
+    page = (tmp_path / "workspace.html").read_text(encoding="utf-8")
+    assert "@@" not in page
+    assert "example/ad-system" in page
+    assert "/selfhost/management" in page and "/selfhost/studio" in page
+    assert "模型 ID" in page and "專案" in page and "使用者" in page
+    assert "已停用，保留回復" in page
+    site = json.loads((tmp_path / "site.example.json").read_text(encoding="utf-8"))
+    site["host"] = "test-workstation"
+    override = tmp_path / "site.local.json"
+    override.write_text(json.dumps(site), encoding="utf-8")
+    subprocess.run(cmd, cwd=tmp_path, check=True)
+    assert "test-workstation" in (tmp_path / "workspace.html").read_text(encoding="utf-8")
+    site["host"] = "invalid field with spaces"
+    override.write_text(json.dumps(site), encoding="utf-8")
+    result = subprocess.run(cmd, cwd=tmp_path, capture_output=True)
+    assert result.returncode != 0 and b"Invalid station display field" in result.stderr

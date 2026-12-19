@@ -149,6 +149,10 @@ class Deployment:
 class LabGateway(home.BoundedServer):
     identify = home.GatewayServer.identify
 
+    def allowed_models(self, headers):
+        caller = self.identify(headers.get_all("Authorization", []))
+        return self.grants.get(caller) if caller else None
+
     def __init__(self, port, clients, deployments, grants):
         self.audio_slots = threading.BoundedSemaphore(2)
         self.clients = clients
@@ -173,11 +177,10 @@ class LabHandler(home.LocalHandler):
                 return
             if not self.path.startswith(BASE):
                 raise error(404, "not_found")
-            caller = self.server.identify(self.headers.get_all("Authorization", []))
-            if not caller:
+            allowed = self.server.allowed_models(self.headers)
+            if allowed is None:
                 raise error(401, "unauthorized")
             route = self.path[len(BASE):]
-            allowed = self.server.grants[caller]
             if route == "models" and method == "GET":
                 self.ingress.cancel()
                 records = []
@@ -233,7 +236,7 @@ class LabHandler(home.LocalHandler):
             audio.reply_error(self, error(400, "invalid_request"))
 
 
-def serve(path):
+def serve(path, *, server_class=LabGateway):
     config = home.json_object(Path(path).read_bytes())
     port = home.bounded_integer(config["port"], 1, 65535)
     clients = {name: home.private_path(row["token_file"]) for name, row in config["clients"].items()}
@@ -260,5 +263,5 @@ def serve(path):
         if not token or token in tokens:
             raise ValueError("Each caller and worker needs a distinct bearer")
         tokens.add(token)
-    with LabGateway(port, clients, deployments, grants) as server:
+    with server_class(port, clients, deployments, grants) as server:
         server.serve_forever()

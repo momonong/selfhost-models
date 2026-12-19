@@ -8,6 +8,14 @@
 *{box-sizing:border-box}body{margin:0}header{background:#183c32;color:#fff}header>div,main{width:min(100% - 32px,1000px);margin:auto}header>div{display:flex;align-items:center;gap:14px;padding:15px 0}header b{letter-spacing:.14em;font-size:18px}header span{font-size:14px;color:#cfdfd5}header button{margin-left:auto;background:transparent;color:white;border-color:#75988a}main{padding:28px 0 36px}h1{font-size:clamp(28px,4vw,42px);letter-spacing:-.055em;margin:0}h2{font-size:21px;line-height:1.3;margin:0 0 12px}p{margin:5px 0 12px;color:var(--muted)}button,input,textarea,select{font:inherit}button{cursor:pointer;color:var(--green);background:white;border:1px solid #aabcaf;border-radius:7px;padding:8px 13px;font-weight:650}button:hover:enabled{background:#eef5ef;color:#173e2e}button:disabled{opacity:.52;cursor:default}button.primary{background:var(--green);color:white;border-color:var(--green);padding:10px 18px}button.primary:hover:enabled{background:#0b4533;color:white}summary{cursor:pointer;color:var(--green);font-weight:650}label{display:block;font-weight:650;margin:10px 0}input,select,textarea{padding:9px 12px;background:#fff;border:1px solid #aebfb4;border-radius:6px;width:100%;color:#1d3329;margin-top:4px}textarea{resize:vertical;min-height:72px}input[type=file]{border:1px dashed #94ab9d;background:#f5f9f5;padding:16px}input[type=file]::file-selector-button{font:inherit;border:1px solid #acbfb2;background:#fff;border-radius:4px;padding:5px 9px;color:var(--green);margin-right:10px}.panel{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;margin:14px 0}.workspace{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:14px;align-items:start}.workspace .panel{margin:0;min-width:0}.muted,small{color:var(--muted)}small{font-size:14px}.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.status{font-size:14px;color:var(--muted)}.toolbar{border-top:1px solid var(--line);padding-top:13px;margin-top:16px}.switch{display:flex;gap:3px;flex-wrap:wrap;margin:10px 0;background:#eff4f0;border-radius:8px;padding:3px}.switch button{flex:1;border:none;background:transparent;color:#4b5e51}.switch button[aria-pressed=true]{background:white;color:#153d2b;box-shadow:0 1px 3px #1a39232b}pre,.answer{white-space:pre-wrap;overflow-wrap:anywhere}pre{background:#eef4f0;padding:12px;border-radius:6px;font:14px/1.55 "IBM Plex Mono",Consolas,monospace;max-height:340px;overflow:auto}.answer{font-size:18px;line-height:1.65}.segment{border-top:1px solid var(--line);padding:9px 0}.segment small{display:block}.docs{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.docs h2{margin:0 auto 0 0}.message{min-height:1em}.error{color:#8a2d27}.heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 16px}audio{width:100%;height:38px}details.advanced{margin:12px 0}dialog{width:min(670px,92vw);background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px}dialog::backdrop{background:#12342977}dialog textarea{height:44vh;font:14px/1.5 monospace}:focus-visible{outline:3px solid #bd790c;outline-offset:2px}[hidden]{display:none!important}@media(max-width:720px){.workspace,.two{grid-template-columns:1fr}.three{grid-template-columns:1fr 1fr}.panel{padding:15px}.docs h2{width:100%}.heading{align-items:start;flex-direction:column}main{padding-top:16px}}
 #docPreview{max-height:55dvh;overflow:auto;overflow-wrap:anywhere;margin:0 0 16px;padding-right:8px}#docPreview h3{font-size:1.08rem;margin:1.1em 0 .45em}#docPreview p{margin:.45em 0;color:inherit}#docPreview pre{white-space:pre;overflow:auto}#micInput{margin:12px 0}#player{margin-top:10px}
 #again.copied, #again.copied:hover { background: #175c43; border-color: #175c43; color: white; }
+.dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;position:sticky;top:-20px;background:#fff;z-index:1}
+.dialog-heading h2{margin:0;overflow-wrap:anywhere}
+.dialog-close{display:grid;place-items:center;flex:none;width:40px;height:40px;margin:-4px -8px -4px 0;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted)}
+.dialog-close::before,.dialog-close::after{content:"";grid-area:1/1;width:19px;height:2px;border-radius:2px;background:currentColor;transform:rotate(45deg)}
+.dialog-close::after{transform:rotate(-45deg)}
+.dialog-close:hover:enabled{color:var(--green)}
+#docDialog[open]{display:flex;flex-direction:column;max-height:90dvh}
+#docDialog #docPreview,#docDialog #docText{min-height:0}
 </style></head><body>
 <header><div><b>CBALL</b><span>實驗室模型</span><button id="toggle" aria-controls="conn" aria-expanded="true">連線設定</button></div></header>
 <main><div class="heading"><h1>模型工作台</h1><span class="status" id="state" role="status">尚未連線</span></div>
@@ -31,7 +39,12 @@
 <section class="panel" aria-label="模型輸出"><h2>結果</h2><div id="result" aria-live="polite"><p>送出後，這裡會顯示模型的回答或逐句轉錄。</p></div>
 <details id="rawBox" class="advanced" hidden><summary>查看原始回應</summary><pre id="raw"></pre></details></section></div>
 <section class="panel"><div class="docs"><h2>文件＆使用方法</h2><button id="useDoc">模型使用</button><button id="addDoc">新增模型</button></div></section>
-<dialog id="docDialog"><h2 id="docTitle"></h2><article id="docPreview" tabindex="0" aria-label="文件內容"></article><textarea id="docText" hidden readonly aria-label="文件全文"></textarea><div class="row"><button id="again" aria-live="polite">複製全文</button><button id="closeDoc">關閉</button><span id="docStatus" role="status"></span></div></dialog>
+<dialog id="docDialog" aria-labelledby="docTitle">
+<div class="dialog-heading"><h2 id="docTitle"></h2><button type="button" id="closeDoc" class="dialog-close" aria-label="關閉"></button></div>
+<article id="docPreview" tabindex="0" aria-label="文件內容"></article>
+<textarea id="docText" hidden readonly aria-label="文件全文"></textarea>
+<div class="row"><button id="again" aria-live="polite">複製全文</button><span id="docStatus" role="status"></span></div>
+</dialog>
 </main><script>
 'use strict';
 const el=id=>document.getElementById(id);
@@ -295,5 +308,39 @@ function writeDoc(title, text) {
   showDocument(text);
   el('docDialog').showModal();
 }
-el('useDoc').onclick=()=>writeDoc('模型使用',useDoc()); el('addDoc').onclick=()=>writeDoc('新增模型',addDoc()); el('again').onclick=copyDocument; el('closeDoc').onclick=()=>el('docDialog').close();
+function setupDialog(dialog, beforeClose) {
+  const close = dialog.querySelector('.dialog-close');
+  function dismiss() {
+    if (close.disabled) return;
+    beforeClose?.();
+    dialog.close();
+  }
+  close.onclick = dismiss;
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    dismiss();
+  });
+
+  // The backdrop and the dialog padding share the same event target.
+  function onBackdrop(event) {
+    if (event.target !== dialog) return false;
+    const rect = dialog.getBoundingClientRect();
+    return event.clientX < rect.left || event.clientX >= rect.right ||
+           event.clientY < rect.top || event.clientY >= rect.bottom;
+  }
+  let startedOutside = false;
+  dialog.addEventListener('pointerdown', event => {
+    startedOutside = event.button === 0 && event.isPrimary && onBackdrop(event);
+  });
+  dialog.addEventListener('pointercancel', () => { startedOutside = false; });
+  dialog.addEventListener('click', event => {
+    const outsideClick = startedOutside && onBackdrop(event);
+    startedOutside = false;
+    if (outsideClick) dismiss();
+  });
+}
+setupDialog(el('docDialog'));
+el('again').onclick = copyDocument;
+el('useDoc').onclick = () => writeDoc('模型使用', useDoc());
+el('addDoc').onclick = () => writeDoc('新增模型', addDoc());
 </script></body></html>

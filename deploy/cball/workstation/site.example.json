@@ -1,0 +1,7 @@
+{
+  "host": "workstation",
+  "ad_repo": "example/ad-system",
+  "ad_path": "/srv/apps/ad-system",
+  "village_path": "/srv/apps/ad-village",
+  "neuroai_repo": "example/neuroai"
+}

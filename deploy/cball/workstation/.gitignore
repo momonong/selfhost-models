@@ -1,0 +1,9 @@
+# Generated page and machine-specific deployment inputs
+workspace.html
+*.local
+*.local.*
+*.json
+!site.example.json
+auth/
+registry/
+private/

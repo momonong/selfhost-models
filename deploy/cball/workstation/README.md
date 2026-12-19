@@ -1,0 +1,52 @@
+# CBALL 工作站 175
+
+正式入口為 [Selfhost](https://cball.computing.ncku.edu.tw/selfhost/)。管理員可以測試模型、編輯模型標籤及管理專案的 API Key。「工作站架構」提供服務、映像、目錄與資源的唯讀盤點。管理頁無法瀏覽主機檔案或操作容器。
+
+## 175 的共用推論
+
+2026-12-20 完成轉錄系統切換。NeuroAI 保管個案、影音、排程、說話者分離、人工稿與匯出，Backend 和 Core 經 Docker 私網呼叫同一組 Selfhost worker。正式站以 `whisper-all19` 轉錄及提供單段建議。已接入 `gemma-3-12b-it`，轉錄預設維持人工校稿。原有兩個推論容器停用並保留供回復，狀態頁將它們與執行中的異常服務分開顯示。
+
+| 用途 | 入口 | 使用方式 |
+| --- | --- | --- |
+| 人工測試與管理 | [工作台](https://cball.computing.ncku.edu.tw/selfhost/) | 管理員登入。工作台用網頁工作階段呼叫 studio，由反向代理代送憑證。 |
+| 一般專案後端 | `https://cball.computing.ncku.edu.tw/selfhost/v1` | 由管理員建立有模型範圍的專案金鑰。呼叫端只在後端送出 Bearer。 |
+| 經核准的 NeuroAI 服務 | `http://cball-gateway:8000/selfhost/v1` | 只限私網和專屬服務憑證。管理頁建立的一般專案金鑰不能用於此入口。 |
+
+登入後的五個頁面涵蓋模型試用、多組專案及使用者標籤、金鑰管理、接入文件與工作站清單。編輯視窗可用右上角叉號、Esc 或點擊視窗外側關閉，送出中的操作須等候完成。複製架構與接入說明前請核對分享範圍，避免把正式金鑰或私人資料交給 AI 工具。
+
+## 重建及驗收
+
+1. 從本目錄複製 `site.example.json` 為 `site.local.json`，填入站點顯示名稱、兩個 repo 路徑與本機應用目錄。範例採示意值。僅用於管理頁文字與連結，不填帳密。專案及使用者標籤在管理頁維護，新登錄檔預設為空，升級時保留既有登錄檔。
+2. Windows 的設定腳本預設讀取 OpenSSH 別名 `cball-175`。若使用其他目標，在腳本旁的 `ssh-target.local` 寫一行既有 SSH 別名或 `user@host`。先依實驗室流程核對主機指紋。兩個本機設定檔及產生的 `workspace.html` 已由本目錄的 Git 忽略規則排除。
+3. 在 repo 根目錄執行 `uv run --locked python -B deploy/cball/workstation/build.py selfhost_models/cball_ui.html`。只將建置出的 `workspace.html` 用於登入後的工作台。若更新單檔掛載，需比對容器內實際內容。請保留帳戶、憑證、金鑰登錄檔及模型執行狀態。
+4. 執行 `uv run --locked python -m pytest -q tests/test_cball_provider.py tests/test_cball_workstation.py`。測試涵蓋四條模型路由、管理頁重建、標籤及金鑰生命週期。驗證既有環境時，另確認登入前沒有管理權限、停用的舊模型不會自動啟動、標籤不會改變金鑰範圍。請勿對正式資料執行初始化腳本。
+5. 此次工作站驗收使用隔離資料庫與合成語音，經真模型完成上傳、辨識、單段建議、校稿、儲存、重開和匯出。自動校稿開啟與關閉均驗過。管理頁的帳密、金鑰與標籤操作另用隔離帳號驗證。未測長時間多人併發。
+
+## 接入服務
+
+1. 在「API Key 管理」選「建立 API Key」，填寫服務名稱並勾選允許使用的模型。金鑰只顯示一次，用安全管道交給專案負責人，存入服務端唯讀檔案。用 `CBALL_API_KEY_FILE` 指向此檔案。輪替或撤銷後，舊金鑰立即失效。「權限」可調整模型範圍。
+2. 在「接入 175」選擇接入、新增模型、使用模型或工作站架構的說明，按「複製給 AI」。分享版不含憑證、工作站帳號或模型歸屬。請勿將金鑰貼入 AI 工具。
+3. 後端使用 `https://cball.computing.ncku.edu.tw/selfhost/v1` 和專案 Bearer。先驗證 `GET /models` 的可用性、能力、ID、版本及執行環境，再用合成輸入驗證推論與回傳身分。契約見 [CBALL API](../../../docs/cball.md)。
+4. 「模型標籤」可按模型 ID 預先登記，或對現有模型按「編輯標籤」。每列保留一組專案與使用者，也可以只填其中一項。每個模型最多 32 組。標籤只記錄歸屬，不會啟動模型或授權。新增模型需另行部署及驗收。
+
+## 設定管理員
+
+在已設定實驗室 SSH 與主機指紋的 Windows 電腦雙擊 `Set-CBALL-Account.cmd`。使用 Windows OpenSSH 連至 SSH 別名 `cball-175`，在遠端互動終端輸入管理員名稱與兩次密碼。帳號為 3 至 48 個英數字或 . _ -，密碼為 10 至 256 字元，建議使用密碼管理器產生獨立密碼。輸入密碼不回顯。SSH 若另要求私鑰解鎖，與網頁登入密碼用途不同。
+
+第一次執行建立唯一管理員。重跑須輸入 YES 才會替換帳號並使既有登入失效。登入工作階段最長八小時，登出或 portal 重啟後失效。沒有預設密碼。未建立帳戶前只能看到登入頁。任何具備該主機 cball 帳號與 Docker 管理權的人都能重設管理員。不要把這份 SSH 權限提供給一般使用者。
+
+## 部署與版本
+
+本目錄是 selfhost-models 的 cball@d44783f 上新增的站點設定。程式部署至 /data/infrastructure/selfhost，帳戶雜湊、模型授權與執行狀態在 /data/services/selfhost，禁止提交或整份分享。原管理台由 build.py 從固定版本的 selfhost_models/cball_ui.html 加入本站導覽與登入。workspace.html 為產物。主機每分鐘執行 inventory.py，讀取指定 Compose 群組、映像 ID、SSD 和 GPU 用量，輸出固定欄位供管理頁唯讀掛載。
+
+正式 Nginx 的 maintenance.conf 已加入 location.conf，由現有 front 網路轉送至 cball-console-175。獨立 Compose 專案 cball-selfhost 使用 cball-gateway、asr、llm、llama、portal、proxy 六個服務，不發布主機埠。網頁經 /selfhost/studio/ 取得伺服端授權。專案 API、網頁測試和 NeuroAI 私網入口分別由 proxy 指定通道，憑證不互通。私網入口為 `http://cball-gateway:8000/selfhost/v1`，僅限專屬容器網路與服務憑證。管理頁無權發放內部憑證。
+
+portal 是唯一可寫入 `/registry` 的服務，gateway 唯讀掛載。登錄檔保留專案金鑰摘要、權限及歸屬，須限制存取。重建畫面時從 repo 根目錄執行 `python -B deploy/cball/workstation/build.py selfhost_models/cball_ui.html`。變更須另行部署才會生效。
+
+管理員帳號與 NeuroAI 帳號獨立。NeuroAI 10509b9 的 Backend 和 Core 經專屬 caller 連至 `http://cball-gateway:8000/selfhost/v1`。轉錄與單段建議使用 All19，Gemma 自動文字校稿保持停用。舊版 Whisper 與 Gemma 保留供回復，預設不啟動。Gemma 工作台使用 16 層 GPU 和 6 個 CPU 執行緒以預留正式轉錄資源。未做兩站同時滿載測試。一般 Whisper 暫未登錄。
+
+## 維護
+
+`prepare_service.py` 只記錄 2026-12-19 首次升級所用的設定轉換，依賴當時的路徑、初始化狀態和映像，不能在已升級的主機重跑。`verify_admin.py` 僅在隔離網路及空白 tmpfs 測試。它會建立臨時帳號及測試金鑰，禁止掛載正式狀態。驗收應包含跨通道拒絕、權限限制、舊版本編輯衝突、輪替、撤銷和登出。
+
+在 .175 的 /data/infrastructure/selfhost 下執行 `docker compose -f compose.json ps`。新建時 provision.py 依賴本機既有遷移測試部署定義與固定映像，reserve_gpu.py 調整工作台執行身分。兩者都是一次性步驟，不可在現有部署上重跑。不要清理仍在使用的模型目錄或交易中的 active 檔案。check.py 只限隔離容器和空白 tmpfs 測試，禁止掛載正式帳戶。變更或回復入口應先核對現行 Nginx 設定和其他服務，僅調整 /selfhost/ 區塊，驗證後再平滑重載。

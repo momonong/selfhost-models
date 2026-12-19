@@ -1,0 +1,35 @@
+<header>
+<div class="brand"><svg aria-hidden="true" viewBox="0 0 32 32"><path d="M24 7a12 12 0 1 0 0 18M11 15v2m5-7v12m5-9v6m5-8v10m5-6v2"/></svg><b>CBALL</b> Selfhost</div>
+<div class="location">工作站 175<span aria-hidden="true">/</span><b id="viewTitle">模型測試</b></div>
+<div class="actions"><button id="toggle"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 5v6h-6 M4 19v-6h6 M20 11a8 8 0 0 0-14-5 M4 13a8 8 0 0 0 14 5"/></svg>更新模型</button><button id="logout"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4H5v16h5 M15 7l5 5-5 5 M9 12h11"/></svg>登出</button></div>
+</header>
+<nav id="toolnav" aria-label="管理功能">
+<button data-page="lab" id="tabLab" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h3l3-8 5 16 3-8h4"/></svg>模型測試</button>
+<button data-page="labels" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4a1 1 0 0 1 1-1h8l9 9-9 9-9-9Z M8 8h.01"/></svg>模型標籤</button>
+<button data-page="keys" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3a7 7 0 1 1-2.7 13.45L7 21H3v-4l4.5-4.4A7 7 0 0 1 14 3Z M16 8h.1"/></svg>API Key 管理</button>
+<button data-page="connect" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4H5a2 2 0 0 0-2 2v13a1 1 0 0 0 1 1h6l2 1 2-1h6a1 1 0 0 0 1-1V6a2 2 0 0 0-2-2h-4l-3 1-3-1ZM12 5v15"/></svg>接入 175</button>
+<button data-page="station" id="tabOps" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v7H3z M3 14h18v6H3z M7 7.5h1 M7 17h1"/></svg>工作站架構</button>
+</nav>
+<main>
+<div class="line">
+<h1 id="screenName">模型測試</h1>
+<span class="status" id="state" role="status" data-for="lab">尚未連線</span>
+<button data-for="labels" hidden id="newLabel" disabled class="primary">新增標籤</button>
+<button data-for="keys" hidden id="newKey" disabled class="primary">建立 API Key</button>
+<div data-for="station" hidden class="tools"><button id="reloadOps">更新狀態</button><button class="primary" id="copyOps">複製架構給 AI</button></div>
+</div>
+<div role="status" id="notice"></div>
+<section id="station" class="panel" hidden>
+<p>分享版包括服務、Repo、目錄與網路拓樸，省略內網 IP、成員、金鑰與個案。</p>
+<p id="updated" role="status">讀取中…</p>
+<div class="metric"><div><small>GPU 記憶體 · 使用 / 總量</small><strong id="gpu">—</strong></div><div><small>SSD /data · 使用 / 總量</small><strong id="disk">—</strong></div></div>
+<h2>服務與部署位置</h2><p>工作站 175 搭載 RTX 5090。外部 TCP 80、443 由路由器轉至 @@host@@ 的 Nginx。下方數字為運行中容器數與總數。</p>
+<div id="groups"></div>
+<details><summary>容器狀態與映像 ID</summary><div id="images"></div></details>
+<h2>程式碼與部署版本</h2>
+<article><div><b>模型平台</b><small>cball · d44783f</small></div><div><a href="https://github.com/momonong/selfhost-models/tree/d44783f48fd64730062804eb176f512f30e6ffe4" target="_blank" rel="noopener">momonong/selfhost-models</a><code>/data/infrastructure/models-d44783f</code>模型引擎快照。本站管理介面是額外部署的 workstation 版本。<code>/data/infrastructure/selfhost</code></div></article>
+<article><div><b>NeuroAI</b><small>10509b9 · 正式串接</small></div><div><a href="https://github.com/@@neuroai_repo@@/tree/10509b9" target="_blank" rel="noopener">@@neuroai_repo@@</a><code>/data/infrastructure/neuroai-10509b9</code>NeuroAI 保管個案與稿件，並執行說話者分離。轉錄與單段重辨識透過 Docker 私網使用 Selfhost 的 All19。Gemma 已接入，自動文字校稿維持關閉。</div></article>
+<article><div><b>AD System</b></div><div><a href="https://github.com/@@ad_repo@@" target="_blank" rel="noopener">@@ad_repo@@</a><code>@@ad_path@@</code></div></article>
+<article><div><b>LexiLight</b></div><div>部署映像 momonong/lexilight。原始碼儲存庫尚未核實。</div></article>
+<h2>資料與維運目錄</h2><div id="dirs"></div>
+</section>
