@@ -1,4 +1,6 @@
 """Build only the workstation UI from the pinned CBALL page. Fail closed on drift."""
+import base64
+import hashlib
 import json
 import re
 import sys
@@ -22,10 +24,11 @@ change('<section class="panel" id="conn">', '<div class="workspace">', '')
 html = html.replace('<dialog id="docDialog"', '</div><dialog id="docDialog"')
 change('</main><script>', "'use strict';", '</main><script>\n')
 change('const defaultBase=', 'let models=', "const defaultBase=el('projectBase').textContent;\n")
-change('function connVisible(', "if(typeof body==='string')", """function baseURL(){return defaultBase}
-async function call(route,body){
- const base='/selfhost/studio',headers={'X-Cball-Studio':'1'};
- """)
+change('function connVisible(', 'function setStatus(', """function baseURL(){return defaultBase}
+async function call(route, body){
+ return studioCall(route, body, route === 'models' ? null : selected());
+}
+""")
 change("el('base').oninput=", 'reset();const seq=', 'async function loadModels(){')
 # Reuse the shared, version-checked Python client. The workstation uses the
 # project registry, not the laptop gateway's credentials or startup commands.
@@ -36,17 +39,27 @@ change('function addDoc()', 'function showDocument(', '')
 html = (html.replace("credentials:'omit'", "credentials:'same-origin'")
         .replace("✓ 已複製", "已複製")
         .replace("connVisible(!models.length)", "")
+        .replace("el('run').disabled=busy||", "el('run').disabled=el('health').getAttribute('aria-busy')==='true'||busy||")
         .replace("el('login').querySelector('button').disabled=busy;", "")
         .replace("金鑰無效，請重新連線。", "登入已過期，請重新整理後登入。")
         .replace("'gemma-3-12b-it-q4':", "'gemma-3-12b-it':'Gemma 3 12B','gemma-3-12b-it-q4':")
         .replace('</script></body>', (here/'overview.js').read_text(encoding='utf-8') + '\n</script></body>'))
 html = html.replace('<div id="lab">', (here/'admin.html').read_text(encoding='utf-8')+'<div id="lab">')
-for script in ('admin.js', 'guides.js'):
+change("if(data.model!==m.id", "renderResult(data,op)", "verifyReply(data,m);")
+change("const p=node('p',e.message);p.className='error';el('result').replaceChildren(p)",
+       "}finally{busy=false;", "showFailure(e)")
+change("if(seq===connectionSeq)setStatus(err.message,true)", "};\nfunction choose()",
+       "if(seq===connectionSeq){setStatus('模型目錄讀取失敗',true);showFailure(err)}}")
+for script in ('admin.js', 'guides.js', 'health.js'):
     html = html.replace('</script></body>', (here/script).read_text(encoding='utf-8')+'\n</script></body>')
 html = html.replace('</head>', '<style>\n'+(here/'workstation.css').read_text(encoding='utf-8')+'</style></head>')
 assert all(t not in html for t in ("el('token')","field('token')","el('login')","el('base')","connVisible(","ngrok"))
 # Only non-secret display values. Restrict substitutions to plain slugs or
 # paths as the templates include quoted HTML attributes and JS strings.
+sample = (here/'check.wav').read_bytes()
+if hashlib.sha256(sample).hexdigest() != '0c99b053599ca442816bea60596ee87b30c7e1c65a6f8f265c8ef72385d2508c':
+    raise ValueError('Expected the approved synthetic health-check WAV')
+html = html.replace('__CHECK_WAV__', base64.b64encode(sample).decode('ascii'))
 profile = here / 'site.local.json'
 if not profile.exists():
     profile = here / 'site.example.json'

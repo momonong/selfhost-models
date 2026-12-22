@@ -1,8 +1,10 @@
-"""Run CBALL's CPU tests and, by default, the real isolated workstation proxy."""
+"""Run CBALL's CPU tests and, by default, an offline browser and the isolated proxy."""
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 import sys
 import uuid
 
@@ -71,6 +73,19 @@ def check_proxy():
             docker("stop", "--time", "3", *ids.splitlines(), capture=True)
 
 
+def check_browser():
+    # Do not read workstation overrides, private account state or the operator's browser profile.
+    with tempfile.TemporaryDirectory(prefix="cball-browser-") as test:
+        folder = Path(test)
+        for name in ("build.py", "site.example.json", "admin.html", "admin.js", "overview.html",
+                     "overview.js", "guides.js", "workstation.css", "health.js", "check.wav"):
+            shutil.copyfile(STATION / name, folder / name)
+        subprocess.run([sys.executable, "-B", folder / "build.py", ROOT / "selfhost_models/cball_ui.html"],
+                       cwd=folder, check=True, timeout=15)
+        subprocess.run(["node", ROOT / "scripts/check_cball_browser.cjs", folder / "workspace.html"],
+                       cwd=ROOT, check=True, timeout=90)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fast", action="store_true", help="Run only CPU pytest cases without Docker.")
@@ -82,8 +97,15 @@ def main():
     if result.returncode:
         return result.returncode
     if args.fast:
-        print("Fast checks only. Workstation Nginx was not tested.")
+        print("Fast checks only. Browser and Nginx were not tested.")
         return 0
+    print("Checking offline Chromium with a synthetic microphone...", flush=True)
+    try:
+        check_browser()
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"CBALL browser check failed ({type(exc).__name__}). See deploy/cball/workstation/README.md.",
+              file=sys.stderr)
+        return 1
     print("Checking the workstation proxy in local Docker...", flush=True)
     try:
         check_proxy()

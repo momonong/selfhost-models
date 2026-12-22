@@ -57,11 +57,12 @@ def test_per_project_keys_and_labels(registry):
 
 def test_workstation_build_with_only_tracked_files(tmp_path):
     for name in ("build.py", "site.example.json", "admin.js", "admin.html", "overview.js",
-                 "overview.html", "workstation.css", "guides.js"):
+                 "overview.html", "workstation.css", "guides.js", "health.js", "check.wav"):
         shutil.copyfile(STATION / name, tmp_path / name)
     cmd = [sys.executable, "-B", "build.py", str(ROOT / "selfhost_models/cball_ui.html")]
     subprocess.run(cmd, cwd=tmp_path, check=True)
     page = (tmp_path / "workspace.html").read_text(encoding="utf-8")
+    assert "__CHECK_WAV__" not in page and 'id="checkFull"' in page
     assert "@@" not in page
     assert "example/ad-system" in page
     assert "/selfhost/management" in page and "/selfhost/studio" in page

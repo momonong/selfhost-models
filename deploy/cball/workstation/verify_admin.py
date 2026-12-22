@@ -60,6 +60,9 @@ def check_proxy_limits():
             # No credentials. Declare the length without allocating or sending a 60 MiB file.
             conn.request('POST', path, headers={'Content-Length': str(length), 'Expect': '100-continue'})
             response = conn.getresponse()
+            if path == studio and expected == 401:
+                assert response.getheader('X-Cball-Auth-Status') == '401'
+                assert len(response.getheader('X-Cball-Request-Id', '')) == 32
             assert response.status == expected, (
                 f'POST {path} ({length} bytes) expected HTTP {expected}, got {response.status}'
             )
@@ -107,6 +110,9 @@ def studio_upload(expected, *, seconds=1, suggestion=False, runtime='test-run',
         assert r.status == expected, (
             f'Studio {route} ({len(body)} bytes) expected HTTP {expected}, got {r.status}'
         )
+        auth = '401' if expected == 401 else '204'
+        assert r.getheader('X-Cball-Auth-Status') == auth
+        assert len(r.getheader('X-Cball-Request-Id', '')) == 32
         if expected==503:
             # Reaching worker readiness proves that authentication and multipart parsing succeeded.
             e=json.loads(raw)['error']
@@ -181,6 +187,17 @@ try:
     studio_upload(401)
     session=req('login',204,dict(user='test-user',password=pw))
     assert len(req('studio/models')['data'])==2
+    # Match the health tab: a non-audio body must cross authorization, not reach inference.
+    check = h.HTTPConnection('127.0.0.1', 18763, timeout=5)
+    try:
+        check.request('POST', '/selfhost/studio/audio/transcriptions', bytes(4097),
+                      {'Cookie':session, 'X-Cball-Studio':'1', 'Content-Type':'application/octet-stream'})
+        result = check.getresponse()
+        assert result.status == 415 and result.getheader('X-Cball-Auth-Status') == '204'
+        failure = json.loads(result.read())['error']
+        assert failure['code'] == 'unsupported_media_type' and failure['dispatched'] is False
+    finally:
+        check.close()
     verify_studio()
     data=req('management')
     assert data['tags']=={}

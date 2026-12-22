@@ -221,7 +221,7 @@ dialog.manage h2{font-size:1.2rem}
 @media(max-width:1000px){
  header{padding:0 14px}.location{display:none}.brand{flex:1}header .brand{padding:0;width:auto}
  main{margin:0 8px 8px;min-height:calc(100dvh - 64px);padding:24px}
- #toolnav{position:fixed;inset:auto 0 0;z-index:3;width:100%;background:var(--ground);border-top:1px solid var(--line);padding:4px 12px max(4px,env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0}
+ #toolnav{position:fixed;inset:auto 0 0;z-index:3;width:100%;background:var(--ground);border-top:1px solid var(--line);padding:4px 12px max(4px,env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0}
  #toolnav button,#toolnav [data-page=connect]{justify-content:center;flex-direction:column;gap:4px;margin:0;font-size:.8125rem;padding:7px 0;min-height:52px}
  body{padding-bottom:calc(64px + env(safe-area-inset-bottom))}html{scroll-padding-bottom:84px}
 }
@@ -264,3 +264,40 @@ dialog.manage h2{font-size:1.2rem}
 }
 @media(max-width:365px){header #toggle svg{display:none}header .brand{font-size:0;gap:2px}}
 @media(forced-colors:active){.dialog-close::before,.dialog-close::after{background:ButtonText}}
+
+/* Checks share the station's layout. Reserve the last column for status. */
+.check-bar,.check-bottom,.check-group h3,.check-line {display:flex;align-items:center;gap:14px;justify-content:space-between}
+.check-bar {margin-top:20px;background:var(--ground);padding:18px 20px;border-radius:10px;flex-wrap:wrap}
+.check-bar h2,.check-group h3 {margin:0}
+.check-bar p,.check-bottom p,.check-group>p {color:var(--muted);margin:4px 0 0;font-size:.875rem}
+.check-group {margin:20px 0 12px}
+.check-group h3 small {color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
+.check-group>p {margin-bottom:8px}
+.check-line {border-bottom:1px solid var(--rule);font-size:.9rem;padding:8px 2px}
+.check-entry {display:grid;grid-template-columns:180px minmax(0,1fr);align-items:baseline;gap:8px;flex:1;min-width:0}
+.check-entry span {color:var(--muted);overflow-wrap:anywhere}
+.check-state {flex:none;color:var(--muted);display:flex;align-items:center;gap:7px;font-weight:600}
+.check-state::before {content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.check-line[data-state=pass] .check-state {color:var(--green)}
+.check-line[data-state=fail] .check-state,#healthSummary.error {color:var(--danger)}
+.check-line[data-state=pending] .check-state::before,.check-line[data-state=skip] .check-state::before {background:none;border:1px solid var(--control)}
+.check-bottom {flex-wrap:wrap}
+.diagnostic {padding:4px 0;overflow-wrap:anywhere}
+.diagnostic p {margin:0 0 10px}
+.diagnostic small {display:block;color:var(--muted);margin:0 0 14px}
+@media(max-width:740px) {
+ .check-entry {grid-template-columns:minmax(0,1fr);gap:3px}
+ .check-line {align-items:flex-start;gap:8px}
+ .check-bar {padding:14px;gap:10px}
+ .check-bar .tools {width:100%;gap:6px}
+ #copyHealth{order:3}
+ .check-bar button {padding:8px;font-size:.8125rem}
+ .check-group {margin:20px 0}
+ #toolnav {padding-inline:3px}
+ #toolnav button {font-size:clamp(.6875rem,3.03vw,.8125rem);white-space:nowrap}
+}
+
+@media(max-width:500px) {
+ #toolnav .nav-full{display:none}
+ #toolnav button::after {content:attr(data-short);font-size:.8125rem;line-height:1.35}
+}

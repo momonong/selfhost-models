@@ -12,7 +12,7 @@
 | 一般專案後端 | `https://cball.computing.ncku.edu.tw/selfhost/v1` | 由管理員建立有模型範圍的專案金鑰。呼叫端只在後端送出 Bearer。 |
 | 經核准的 NeuroAI 服務 | `http://cball-gateway:8000/selfhost/v1` | 只限私網和專屬服務憑證。管理頁建立的一般專案金鑰不能用於此入口。 |
 
-登入後的五個頁面涵蓋模型試用、多組專案及使用者標籤、金鑰管理、接入文件與工作站清單。編輯視窗可用右上角叉號、Esc 或點擊視窗外側關閉，送出中的操作須等候完成。複製架構與接入說明前請核對分享範圍，避免把正式金鑰或私人資料交給 AI 工具。
+登入後的六個頁面涵蓋模型試用、多組專案及使用者標籤、金鑰管理、接入文件、工作站清單與健康檢查。編輯視窗可用右上角叉號、Esc 或點擊視窗外側關閉，送出中的操作須等候完成。複製架構與接入說明前請核對分享範圍，避免把正式金鑰或私人資料交給 AI 工具。
 
 ## 第一次接入
 
@@ -55,6 +55,18 @@ portal 是唯一可寫入 `/registry` 的服務，gateway 唯讀掛載。登錄�
 
 管理員帳號與 NeuroAI 帳號獨立。NeuroAI 10509b9 的 Backend 和 Core 經專屬 caller 連至 `http://cball-gateway:8000/selfhost/v1`。轉錄與單段建議使用 All19，Gemma 自動文字校稿保持停用。舊版 Whisper 與 Gemma 保留供回復，預設不啟動。Gemma 工作台使用 16 層 GPU 和 6 個 CPU 執行緒以預留正式轉錄資源。未做兩站同時滿載測試。一般 Whisper 暫未登錄。
 
+## 健康檢查與問題回報
+
+登入 [Selfhost](https://cball.computing.ncku.edu.tw/selfhost/) 後選「健康檢查」。開啟頁籤不會自動推論。
+
+- **基本檢查**共八項。確認管理員登入、專案 API 拒絕匿名請求、目錄連線、錄音上傳、六個 Selfhost 容器、GPU 與磁碟用量，以及 All19、Gemma 的版本和就緒狀態。權限這項只測匿名拒絕。專案金鑰的授權範圍、輪替和撤銷在隔離測試驗證。
+- **完整檢查（使用 GPU）**會先重跑基本檢查。八項全通過才依序執行 All19 逐句轉錄、從第 100 秒開始的單段重辨識、Gemma 固定短句，合計十一項。任何推論出錯就停止後續操作。這是服務功能檢查，無法衡量辨識準確率或多人同時使用的效能。
+- **複製報告給 AI**可分享檢查結果。工作台的模型呼叫失敗時，結果區另提供「複製診斷資訊給 AI」。內容僅使用時間、已知模型和動作、HTTP 與登入驗證狀態、請求編號及固定提示。排除原始錯誤、使用者輸入、錄音、金鑰和模型回覆。若派送狀態未確認，請先查明執行狀態，避免重複送出。
+
+`check.wav` 是由本機語音合成產生的固定測試句「大家好，今天天氣很好，我們來做語音測試。」建置時會核對檔案摘要並嵌入工作台。請勿以個案音檔取代。更換核准模型時，同步核對 `health.js` 的版本、runtime 與測試預期。`private.conf` 的工作台路徑回傳 `X-Cball-Auth-Status` 及 `X-Cball-Request-Id`。編號只供對照這次回應，不另保存請求內容。
+
+部署時先驗證兩個檔案的掛載來源，保留舊版設定和網頁，再更新代理、驗證 `nginx -t` 並平滑重載，最後更新工作台。確認容器所見檔案摘要，重新整理頁面後執行兩種檢查。「工作站架構」的程式版本核對和 NeuroAI 狀態仍需另看。
+
 ## 更新前測試
 
 在 `selfhost-models` 根目錄執行，無須設定站點、帳密或 API Key。
@@ -63,9 +75,15 @@ portal 是唯一可寫入 `/registry` 的服務，gateway 唯讀掛載。登錄�
 | --- | --- | --- |
 | 只改音訊驗證 | `uv run --locked pytest -q tests/test_cball_audio.py` | 記憶體內測試 WAV、表單、分段和時間邊界 |
 | 日常開發 | `uv run --locked python scripts/check_cball.py --fast` | 全部 CBALL 測試檔，包含本機 HTTP 與工作台建置，無須 Docker |
-| 工作台更新前 | `uv run --locked python scripts/check_cball.py` | 先跑快速版，再透過真實 Nginx、portal、gateway 和 worker 測試錄音與權限 |
+| 工作台更新前 | `uv run --locked python scripts/check_cball.py` | 先跑快速版、離線 Chromium，再透過真實 Nginx、portal、gateway 和 worker 測試錄音與權限 |
 
 若另有 NeuroAI 的 checkout，可先將 `CBALL_NEUROAI_CLIENT` 設為該專案 `shared/cball.py` 的絕對路徑，再執行同一指令。未設定時，pytest 會列出跳過的跨專案測試。所有模式都使用合成資料及模擬推論，不連正式站、不需要 GPU。完整 Linux 契約另跑 `uv run --locked pytest -q`。
+
+### 第一次跑瀏覽器測試
+
+完整指令使用 Node.js 22 以上、Playwright 和 Chromium。驗收使用 Node.js 24、Playwright 1.62.1 與本機 Chrome。可沿用既有測試環境。若 Playwright 裝在專案以外，將 `NODE_PATH` 指向該環境的 `node_modules`。使用已安裝的 Chrome 或 Edge 時，將 `CBALL_TEST_BROWSER` 設為瀏覽器執行檔絕對路徑。未指定時採用 Playwright 的 Chromium。
+
+腳本以 `site.example.json` 重建頁面，使用離線攔截的模擬 API、模擬麥克風和隔離剪貼簿，驗證實際瀏覽器的錄音、WAV 轉檔、表單、顯示、失敗提示及四種視窗寬度。瀏覽器測試不連線正式站。另以隔離的真實 Nginx 測試 HTTP。缺少測試工具會失敗，日常不需要這些工具可執行 `--fast`。
 
 ### 第一次跑代理測試
 
@@ -79,7 +97,7 @@ uv run --locked python scripts/check_cball.py
 
 測試會將指定的程式和 `private.conf` 唯讀掛入兩個臨時容器。兩者共用隔離的 loopback，帳號與金鑰只寫到空白記憶體檔案系統。測試不拉取映像、不發布連接埠，結束時只停止這次建立的容器。部署前比對映像版本時，請指定與目標環境相同的映像。
 
-完整指令須結束碼為 0 且最後顯示 `PASS studio`。缺少 Docker、映像或代理檢查失敗都會回傳非零值。看到 `Fast checks only` 表示尚未驗證代理。若 4,097 bytes 的請求回 500，先查下面的 `/authorize` 設定。
+完整指令須結束碼為 0 且最後顯示 `PASS studio`。缺少 Docker、映像或代理檢查失敗都會回傳非零值。看到 `Fast checks only` 表示尚未驗證瀏覽器及代理。若 4,097 bytes 的請求回 500，先查下面的 `/authorize` 設定。
 
 ## 維護
 

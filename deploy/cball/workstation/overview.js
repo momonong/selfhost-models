@@ -74,4 +74,3 @@ async function inventory(){
 el('reloadOps').onclick=inventory;
 setInterval(()=>{if(!document.hidden&&!el('station').hidden)inventory()},60000);
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
-loadModels();

@@ -14,7 +14,7 @@
 uv run --locked python scripts/check_cball.py --fast
 ```
 
-改動工作台、登入、上傳或代理時，執行 `uv run --locked python scripts/check_cball.py`。這會再測 Nginx 收到錄音後的登入驗證、轉錄與單段重辨識。一般 pytest 不啟動 Docker。詳見[更新前測試](../deploy/cball/workstation/README.md#更新前測試)。
+改動工作台、登入、上傳或代理時，執行 `uv run --locked python scripts/check_cball.py`。這會用離線 Chromium 測試模擬麥克風、檔案、畫面結果、診斷及健康檢查，再測 Nginx 收到錄音後的登入驗證、轉錄與單段重辨識。需 Node、Playwright、Chromium 與本機 Docker。一般 pytest 不啟動瀏覽器或 Docker。詳見[更新前測試](../deploy/cball/workstation/README.md#更新前測試)。
 
 已有 NeuroAI 消費端 checkout 時，把 `CBALL_NEUROAI_CLIENT` 指向該 checkout 的 `shared/cball.py`，執行同一命令可讓實際 client 經 HTTP 呼叫四條路由。測試資料見 [共用 fixture](../tests/fixtures/cball-contract-v1.json)。完整 Linux 契約測試使用 `uv run --locked pytest -q`。
 
