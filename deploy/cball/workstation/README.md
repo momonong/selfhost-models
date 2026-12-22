@@ -57,6 +57,12 @@ portal 是唯一可寫入 `/registry` 的服務，gateway 唯讀掛載。登錄�
 
 ## 維護
 
-`prepare_service.py` 只記錄 2026-12-19 首次升級所用的設定轉換，依賴當時的路徑、初始化狀態和映像，不能在已升級的主機重跑。`verify_admin.py` 僅在隔離網路及空白 tmpfs 測試。它會建立臨時帳號及測試金鑰，禁止掛載正式狀態。驗收應包含跨通道拒絕、權限限制、舊版本編輯衝突、輪替、撤銷和登出。
+工作台錄音若在 4 KiB 左右開始回 HTTP 500，先核對 `private.conf`。Nginx 會以原請求長度檢查驗證子請求，`/authorize` 與 `/selfhost/studio/` 都需允許 60 MiB。`/authorize` 只限內部使用，不轉送錄音。登入仍限 4 KiB，管理入口限 16 KiB。
+
+更新代理前，請在隔離環境從本目錄執行 `python -B verify_admin.py`。使用實際的 `private.conf` 與相同 Nginx 映像，讓代理和測試程式共用獨立的 loopback，不發布主機埠。提供空白 tmpfs `/auth`、`/registry` 和 `/run/cball`。Python 環境需有工作台相依套件，並可從 repo 根目錄匯入 `selfhost_models` 和 `worker.cball_worker`。請勿掛載正式狀態、金鑰或權重。
+
+驗收使用臨時帳號和合成引擎。未登入或已登出時上傳一秒 WAV 應回 401。登入後，尚未啟動測試 worker 時應回 503，部署身分不符時應回 409。啟動測試 worker 後，30 秒轉錄和單段重辨識都應回 200。正式更新前後另核對容器內的設定摘要、登入保護及已授權的短合成語音推論。
+
+驗收也涵蓋跨通道拒絕、權限限制、舊版本編輯衝突、金鑰輪替、撤銷和登出。`prepare_service.py` 只記錄 2026-12-19 首次升級所用的設定轉換，依賴當時的路徑、初始化狀態和映像，不能在已升級的主機重跑。
 
 在 .175 的 /data/infrastructure/selfhost 下執行 `docker compose -f compose.json ps`。新建時 provision.py 依賴本機既有遷移測試部署定義與固定映像，reserve_gpu.py 調整工作台執行身分。兩者都是一次性步驟，不可在現有部署上重跑。不要清理仍在使用的模型目錄或交易中的 active 檔案。check.py 只限隔離容器和空白 tmpfs 測試，禁止掛載正式帳戶。變更或回復入口應先核對現行 Nginx 設定和其他服務，僅調整 /selfhost/ 區塊，驗證後再平滑重載。
