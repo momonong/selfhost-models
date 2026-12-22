@@ -8,11 +8,13 @@
 
 ## 用合成資料核對
 
-從 repo 根目錄執行下列指令。測試啟動暫時的 gateway 和 worker，各自綁定隨機 loopback port，結束時關閉。fixture 記錄雙方使用的 2 秒 WAV 規格、模型身分、DER 與預期原生句列。測試過程產生專用憑證與音訊。模型運算由合成引擎替代。
+在 repo 根目錄執行快速測試。它會收集 `tests/test_cball_*.py`，涵蓋音訊格式、說話者分段、單段時間、四條 API 路由、工作台建置、標籤與金鑰。HTTP 測試使用臨時的 loopback gateway、worker、憑證及合成引擎。
 
 ```sh
-uv run --locked pytest -q tests/test_cball_provider.py
+uv run --locked python scripts/check_cball.py --fast
 ```
+
+改動工作台、登入、上傳或代理時，執行 `uv run --locked python scripts/check_cball.py`。這會再測 Nginx 收到錄音後的登入驗證、轉錄與單段重辨識。一般 pytest 不啟動 Docker。詳見[更新前測試](../deploy/cball/workstation/README.md#更新前測試)。
 
 已有 NeuroAI 消費端 checkout 時，把 `CBALL_NEUROAI_CLIENT` 指向該 checkout 的 `shared/cball.py`，執行同一命令可讓實際 client 經 HTTP 呼叫四條路由。測試資料見 [共用 fixture](../tests/fixtures/cball-contract-v1.json)。完整 Linux 契約測試使用 `uv run --locked pytest -q`。
 

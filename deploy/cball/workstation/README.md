@@ -29,7 +29,7 @@
 1. 從本目錄複製 `site.example.json` 為 `site.local.json`，填入站點顯示名稱、兩個 repo 路徑與本機應用目錄。範例採示意值。僅用於管理頁文字與連結，不填帳密。專案及使用者標籤在管理頁維護，新登錄檔預設為空，升級時保留既有登錄檔。
 2. Windows 的設定腳本預設讀取 OpenSSH 別名 `cball-175`。若使用其他目標，在腳本旁的 `ssh-target.local` 寫一行既有 SSH 別名或 `user@host`。先依實驗室流程核對主機指紋。兩個本機設定檔及產生的 `workspace.html` 已由本目錄的 Git 忽略規則排除。
 3. 在 repo 根目錄執行 `uv run --locked python -B deploy/cball/workstation/build.py selfhost_models/cball_ui.html`。只將建置出的 `workspace.html` 用於登入後的工作台。若更新單檔掛載，需比對容器內實際內容。請保留帳戶、憑證、金鑰登錄檔及模型執行狀態。
-4. 執行 `uv run --locked python -m pytest -q tests/test_cball_provider.py tests/test_cball_workstation.py`。測試涵蓋四條模型路由、管理頁重建、標籤及金鑰生命週期。驗證既有環境時，另確認登入前沒有管理權限、停用的舊模型不會自動啟動、標籤不會改變金鑰範圍。請勿對正式資料執行初始化腳本。
+4. 執行下方的[更新前測試](#更新前測試)，包含代理驗收。驗證既有環境時，另確認登入前沒有管理權限、停用的舊模型不會自動啟動、標籤不會改變金鑰範圍。請勿對正式資料執行初始化腳本。
 5. 此次工作站驗收使用隔離資料庫與合成語音，經真模型完成上傳、辨識、單段建議、校稿、儲存、重開和匯出。自動校稿開啟與關閉均驗過。管理頁的帳密、金鑰與標籤操作另用隔離帳號驗證。未測長時間多人併發。
 
 ## 接入服務
@@ -55,13 +55,37 @@ portal 是唯一可寫入 `/registry` 的服務，gateway 唯讀掛載。登錄�
 
 管理員帳號與 NeuroAI 帳號獨立。NeuroAI 10509b9 的 Backend 和 Core 經專屬 caller 連至 `http://cball-gateway:8000/selfhost/v1`。轉錄與單段建議使用 All19，Gemma 自動文字校稿保持停用。舊版 Whisper 與 Gemma 保留供回復，預設不啟動。Gemma 工作台使用 16 層 GPU 和 6 個 CPU 執行緒以預留正式轉錄資源。未做兩站同時滿載測試。一般 Whisper 暫未登錄。
 
+## 更新前測試
+
+在 `selfhost-models` 根目錄執行，無須設定站點、帳密或 API Key。
+
+| 目的 | 指令 | 範圍 |
+| --- | --- | --- |
+| 只改音訊驗證 | `uv run --locked pytest -q tests/test_cball_audio.py` | 記憶體內測試 WAV、表單、分段和時間邊界 |
+| 日常開發 | `uv run --locked python scripts/check_cball.py --fast` | 全部 CBALL 測試檔，包含本機 HTTP 與工作台建置，無須 Docker |
+| 工作台更新前 | `uv run --locked python scripts/check_cball.py` | 先跑快速版，再透過真實 Nginx、portal、gateway 和 worker 測試錄音與權限 |
+
+若另有 NeuroAI 的 checkout，可先將 `CBALL_NEUROAI_CLIENT` 設為該專案 `shared/cball.py` 的絕對路徑，再執行同一指令。未設定時，pytest 會列出跳過的跨專案測試。所有模式都使用合成資料及模擬推論，不連正式站、不需要 GPU。完整 Linux 契約另跑 `uv run --locked pytest -q`。
+
+### 第一次跑代理測試
+
+使用本機 Linux Docker 引擎，Windows 可用 Docker Desktop 的 Linux 容器。預設使用[測試腳本](../../../scripts/check_cball.py)固定的本機 Nginx 與 Python 映像。後者只提供 Python 相依套件，不啟動 NeuroAI。若本機沒有預設映像，可指定已核准且已載入的替代版本。以 Git Bash 為例，將下列佔位字換成本機映像名稱或 digest。
+
+```sh
+export CBALL_TEST_NGINX_IMAGE='<含 http_auth_request 模組的 Nginx 映像>'
+export CBALL_TEST_PYTHON_IMAGE='<含 python、FastAPI、Uvicorn、argon2-cffi 的工作台映像>'
+uv run --locked python scripts/check_cball.py
+```
+
+測試會將指定的程式和 `private.conf` 唯讀掛入兩個臨時容器。兩者共用隔離的 loopback，帳號與金鑰只寫到空白記憶體檔案系統。測試不拉取映像、不發布連接埠，結束時只停止這次建立的容器。部署前比對映像版本時，請指定與目標環境相同的映像。
+
+完整指令須結束碼為 0 且最後顯示 `PASS studio`。缺少 Docker、映像或代理檢查失敗都會回傳非零值。看到 `Fast checks only` 表示尚未驗證代理。若 4,097 bytes 的請求回 500，先查下面的 `/authorize` 設定。
+
 ## 維護
 
 工作台錄音若在 4 KiB 左右開始回 HTTP 500，先核對 `private.conf`。Nginx 會以原請求長度檢查驗證子請求，`/authorize` 與 `/selfhost/studio/` 都需允許 60 MiB。`/authorize` 只限內部使用，不轉送錄音。登入仍限 4 KiB，管理入口限 16 KiB。
 
-更新代理前，請在隔離環境從本目錄執行 `python -B verify_admin.py`。使用實際的 `private.conf` 與相同 Nginx 映像，讓代理和測試程式共用獨立的 loopback，不發布主機埠。提供空白 tmpfs `/auth`、`/registry` 和 `/run/cball`。Python 環境需有工作台相依套件，並可從 repo 根目錄匯入 `selfhost_models` 和 `worker.cball_worker`。請勿掛載正式狀態、金鑰或權重。
-
-驗收使用臨時帳號和合成引擎。未登入或已登出時上傳一秒 WAV 應回 401。登入後，尚未啟動測試 worker 時應回 503，部署身分不符時應回 409。啟動測試 worker 後，30 秒轉錄和單段重辨識都應回 200。正式更新前後另核對容器內的設定摘要、登入保護及已授權的短合成語音推論。
+`verify_admin.py` 對未登入的工作台宣告 60 MiB 請求長度應回 401，超過一個 byte 應回 413。這兩項只測標頭。登入後實際送出 4,096 和 4,097 bytes 的有效 multipart 錄音都應回 200。未登入、跨來源或已登出時上傳一秒 WAV 應回 401。登入後，尚未啟動測試 worker 時應回 503，部署身分不符時應回 409。啟動測試 worker 後，30 秒轉錄和單段重辨識都應回 200。正式更新前後另核對容器內的設定摘要、登入保護及已授權的短合成語音推論。
 
 驗收也涵蓋跨通道拒絕、權限限制、舊版本編輯衝突、金鑰輪替、撤銷和登出。`prepare_service.py` 只記錄 2026-12-19 首次升級所用的設定轉換，依賴當時的路徑、初始化狀態和映像，不能在已升級的主機重跑。
 

@@ -4,6 +4,8 @@
 
 [工作站 175 管理與接入](deploy/cball/workstation/README.md) 說明共用推論、帳號設定、專案金鑰、標籤、管理頁建置和驗收。
 
+修改 Selfhost 時，在專案根目錄執行 `uv run --locked python scripts/check_cball.py --fast`。更新工作台前，移除 `--fast` 一併驗證 Nginx 登入與錄音上傳。詳見[測試環境與結果判讀](deploy/cball/workstation/README.md#更新前測試)。
+
 來源與 Python package 版本為 **0.3.0rc4**，國網文件入口已對齊新版 Codex instructions，見 [rc4 版本紀錄](docs/releases/0.3.0rc4.md)。[rc3 跨專案指南紀錄](docs/releases/0.3.0rc3.md)、[rc2 歷史紀錄](docs/releases/0.3.0rc2.md) 與既有控制端／多 worker 候選 images 的 [0.3.0rc1 發布紀錄](docs/releases/0.3.0rc1.md) 保留；本輪不發布或重標 images，既有 0.2.0／latest 保持不變。
 
 共用模型推論與 Docker 部署管理。提供固定 HF revision 的模型管理、vLLM 與 Transformers serving，業務 prompt、工具執行與產品規則留在各產品。

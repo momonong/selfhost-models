@@ -2,6 +2,7 @@
 from pathlib import Path
 import http.client as h
 import io
+import socket
 import wave
 import threading
 from selfhost_models.cball import Binding
@@ -10,6 +11,8 @@ import secrets,subprocess as sp,sys,time,json
 from set_account import ACCOUNT,update
 import registry
 
+if not __debug__:
+    raise RuntimeError('Run the workstation check with Python assertions enabled')
 assert all(Path(d).is_mount() for d in ['/auth','/registry','/run/cball'])
 assert not ACCOUNT.exists() and not registry.FILE.exists()
 base=Path('/run/cball')
@@ -37,34 +40,73 @@ def req(path,expected=200,body=None,key='',port=18763,origin='https://cball.comp
     r=c.getresponse()
     raw=r.read()
     assert r.status==expected,(path,r.status,expected)
+    c.close()
     if path=='login':return r.getheader('Set-Cookie').split(';')[0]
     return json.loads(raw) if raw and expected==200 else {}
 
-def studio_upload(expected, *, seconds=1, suggestion=False, runtime='test-run'):
-    """Send a browser-style multipart request through the real studio proxy."""
-    audio=io.BytesIO()
-    with wave.open(audio,'wb') as wav:
-        wav.setparams((1,2,16000,0,'NONE','not compressed'))
-        wav.writeframes(bytes(32000*seconds))
-    fields=dict(model=models[0],model_version='a'*64,expected_runtime_id=runtime)
-    route='segment-suggestions' if suggestion else 'transcriptions'
+def check_proxy_limits():
+    """Nginx must decide these requests before reading or forwarding the body."""
+    studio = '/selfhost/studio/audio/transcriptions'
+    for path, length, expected in (
+        (studio, 4096, 401),
+        (studio, 4097, 401),
+        (studio, 60 * 1024**2, 401),
+        (studio, 60 * 1024**2 + 1, 413),
+        ('/selfhost/login', 4097, 413),
+        ('/selfhost/management', 16385, 413),
+    ):
+        conn = h.HTTPConnection('127.0.0.1', 18763, timeout=5)
+        try:
+            # No credentials. Declare the length without allocating or sending a 60 MiB file.
+            conn.request('POST', path, headers={'Content-Length': str(length), 'Expect': '100-continue'})
+            response = conn.getresponse()
+            assert response.status == expected, (
+                f'POST {path} ({length} bytes) expected HTTP {expected}, got {response.status}'
+            )
+        finally:
+            conn.close()
+
+
+def studio_upload(expected, *, seconds=1, suggestion=False, runtime='test-run',
+                  origin='https://cball.computing.ncku.edu.tw', body_size=None):
+    """Match the studio FormData order, including metadata after the WAV."""
+    audio = io.BytesIO()
+    with wave.open(audio, 'wb') as wav:
+        wav.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+        wav.writeframes(bytes(round(32000 * seconds)))
+    route = 'segment-suggestions' if suggestion else 'transcriptions'
+
+    def field(name, value):
+        return f'--studio\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+
+    body = (field('model', models[0]) + field('model_version', 'a' * 64)
+            + field('expected_runtime_id', runtime)
+            + b'--studio\r\nContent-Disposition: form-data; name="file"; filename="audio.wav"\r\n'
+              b'Content-Type: audio/wav\r\n\r\n' + audio.getvalue() + b'\r\n')
     if suggestion:
-        fields.update(start_sec=10,end_sec=11,audio_offset_sec=10)
+        body += field('start_sec', 10) + field('end_sec', 11) + field('audio_offset_sec', 10)
     else:
-        fields.update(response_format='verbose_json',segment_mode='native_sentences',
-                      segments=json.dumps([dict(start=0,end=seconds,speaker='Adult')]))
-    body=b''.join(f'--studio\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
-                  for k,v in fields.items())
-    body+=(b'--studio\r\nContent-Disposition: form-data; name="file"; filename="audio.wav"\r\n'
-           b'Content-Type: audio/wav\r\n\r\n'+audio.getvalue()+b'\r\n--studio--\r\n')
-    headers={'X-Cball-Studio':'1','Cookie':session,'Origin':'https://cball.computing.ncku.edu.tw',
+        spans = json.dumps([dict(start=0, end=seconds, speaker='Adult')])
+        body += field('response_format', 'verbose_json')
+        mode = field('segment_mode', 'native_sentences')
+        if body_size is not None:
+            # JSON permits trailing whitespace. Keep the WAV and the expected span identical.
+            pad = body_size - len(body + field('segments', spans) + mode + b'--studio--\r\n')
+            assert pad >= 0
+            spans += ' ' * pad
+        body += field('segments', spans) + mode
+    body += b'--studio--\r\n'
+    assert body_size is None or len(body) == body_size
+    headers={'X-Cball-Studio':'1','Cookie':session,'Origin':origin,
              'Content-Type':'multipart/form-data; boundary=studio'}
     c=h.HTTPConnection('127.0.0.1',18763,timeout=8)
     try:
         c.request('POST','/selfhost/studio/audio/'+route,body,headers)
         r=c.getresponse()
         raw=r.read()
-        assert r.status==expected,('studio audio',r.status,expected)
+        assert r.status == expected, (
+            f'Studio {route} ({len(body)} bytes) expected HTTP {expected}, got {r.status}'
+        )
         if expected==503:
             # Reaching worker readiness proves that authentication and multipart parsing succeeded.
             e=json.loads(raw)['error']
@@ -101,7 +143,11 @@ def verify_studio():
         thread=threading.Thread(target=worker.serve_forever,daemon=True)
         thread.start()
         try:
+            studio_upload(401,origin='https://example.invalid')
             studio_upload(409,runtime='stale')
+            for size in (4096, 4097):
+                short = studio_upload(200, seconds=0.1, body_size=size)
+                assert short['segments'] == [dict(start=0, end=0.1, speaker='Adult', text='test')]
             result=studio_upload(200,seconds=30)
             assert result['segment_mode']=='native_sentences'
             assert result['segments']==[dict(start=0,end=30,speaker='Adult',text='test')]
@@ -119,7 +165,17 @@ def mutation(action,**kw):
 svc=[sp.Popen([sys.executable,'-B','managed_gateway.py']),
      sp.Popen([sys.executable,'-B','-m','uvicorn','portal:app','--port','18764','--no-access-log','--log-level','critical'])]
 try:
-    time.sleep(2)
+    deadline = time.monotonic() + 12
+    for port in (18764, 18080):
+        while True:
+            try:
+                with socket.create_connection(('127.0.0.1', port), timeout=1):
+                    break
+            except OSError:
+                if time.monotonic() >= deadline or any(p.poll() is not None for p in svc):
+                    raise RuntimeError(f'Test service did not start on port {port}')
+                time.sleep(0.05)
+    check_proxy_limits()
     req('management',401)
     req('studio/models',401)
     studio_upload(401)
@@ -155,7 +211,7 @@ try:
     req('logout',204,{})
     studio_upload(401)
     req('management',401)
-    print('PASS studio 30s WAV, suggestion, auth, runtime mismatch, admin, tags, stale edit, key lifecycle, 403 model grants, private/public separation, logout')
+    print('PASS studio proxy limits, 4096/4097 bytes, 30s WAV, suggestion, auth, runtime mismatch, admin, tags, stale edit, key lifecycle, 403 model grants, private/public separation, logout')
 finally:
     for p in svc:p.terminate()
     for p in svc:p.wait(8)
