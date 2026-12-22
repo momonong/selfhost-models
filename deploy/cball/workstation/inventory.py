@@ -7,7 +7,9 @@ import sys
 import urllib.request
 import os
 import re
+import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -116,7 +118,7 @@ def public_ref(deployed):
         # Do not refresh the timestamp of an old SHA on failure.
         return dict(sha=last.get('sha'), time=last.get('time'), failed=True)
     if deployed != ref['sha'] and pin(deployed):
-        # Public Selfhost only. The private comparison happens on the maintainer's machine.
+        # Only public Selfhost revisions go to the public comparison endpoint.
         url = f"https://api.github.com/repos/momonong/selfhost-models/compare/{deployed}...{ref['sha']}?per_page=1"
         try:
             with urllib.request.urlopen(url, timeout=5) as result:
@@ -124,6 +126,112 @@ def public_ref(deployed):
                     ref['comparison'] = 'update'
         except (OSError, ValueError, AttributeError, http.client.HTTPException):
             ref['comparison'] = 'unknown'
+    save(path, ref)
+    return ref
+
+
+PATHS = {'backend': ('backend', 'shared', 'core'), 'frontend': ('frontend',),
+         'core': ('core', 'shared', 'configs')}
+
+
+def compare_trees(scratch, url, head, pins, env):
+    """Compare top-level tree IDs, without checking out a private working copy."""
+    def git(*args, timeout=4):
+        return subprocess.check_output(
+            ['git', '-C', str(scratch), *args], text=True, timeout=timeout,
+            env=env, stderr=subprocess.DEVNULL).strip()
+
+    git('init', '--bare', '-q')
+    git('fetch', '-q', '--no-tags', '--no-recurse-submodules', '--no-auto-gc',
+        '--filter=tree:1', '--depth=128', url, 'refs/heads/main', timeout=18)
+    if git('rev-parse', '--verify', 'FETCH_HEAD') != head:
+        raise ValueError('main changed during the check')
+
+    def trees(sha):
+        return {name: entry for entry, name in (
+            line.split('\t', 1) for line in git('ls-tree', '-d', sha, '--', 'backend',
+                                               'frontend', 'core', 'shared', 'configs').splitlines())}
+
+    latest = trees(head)
+    bases = {head: latest}
+    results = {}
+    for role, base in pins.items():
+        if not pin(base):
+            raise ValueError('missing deployment revision')
+        if base not in bases:
+            try:
+                git('merge-base', '--is-ancestor', base, head)
+                bases[base] = trees(base)
+            except subprocess.CalledProcessError:
+                # A divergent or older pin beyond the shallow history is not evidence of an update.
+                bases[base] = None
+        prior = bases[base]
+        if prior is None:
+            results[role] = 'unknown'
+        else:
+            changed = {p for p in PATHS[role] if latest.get(p) != prior.get(p)}
+            results[role] = ('same_files' if not changed else
+                             'shared' if changed == {'shared'} else 'update')
+    return results
+
+
+def lookup_main(repo, pins, last):
+    if not re.fullmatch(r'[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*', repo) or '..' in repo:
+        raise ValueError('invalid GitHub repository')
+    key = ROOT / 'neuroai-readonly'
+    info = key.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+            or info.st_mode & 0o077 or key.resolve() != key):
+        raise ValueError('invalid deploy key permissions')
+    ssh = ('ssh -F /dev/null -o StrictHostKeyChecking=yes -o UpdateHostKeys=no '
+           '-o IdentityAgent=none -o IdentitiesOnly=yes -o BatchMode=yes '
+           '-o ClearAllForwardings=yes -o ConnectTimeout=6 -i ' + shlex.quote(str(key)))
+    env = dict(PATH=os.environ['PATH'], HOME=str(Path.home()), GIT_SSH_COMMAND=ssh,
+               GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_TERMINAL_PROMPT='0', GIT_NO_LAZY_FETCH='1')
+    url = f'git@github.com:{repo}.git'
+    out = subprocess.check_output(
+        ['git', 'ls-remote', '--refs', '--exit-code', url, 'refs/heads/main'],
+        env=env, text=True, stderr=subprocess.DEVNULL, timeout=10)
+    match = re.fullmatch(r'([a-f0-9]{40})\s+refs/heads/main\s*', out)
+    if not match:
+        raise ValueError('invalid main reference')
+    sha = match[1]
+    comparisons = last.get('comparisons')
+    if (sha == last.get('sha') and isinstance(comparisons, dict) and
+            all(comparisons.get(role) in COMPARISONS for role in ROLES)):
+        return sha, comparisons
+    if all(base == sha for base in pins.values()):
+        return sha, dict.fromkeys(ROLES, 'same_files')
+    with tempfile.TemporaryDirectory(dir=ROOT) as scratch:
+        return sha, compare_trees(scratch, url, sha, pins, env)
+
+
+def private_ref(spec, *, force=False):
+    """Keep the last successful observation separate from accepted deployment receipts."""
+    private = spec[PRIV]
+    last = private['ref']
+    if private.get('auto') is not True:
+        return last
+    path = ROOT / 'private.json'
+    request = plan(spec)
+    repo, pins = request['repo'], request['pins']
+    now = int(time.time())
+    try:
+        cached = read(path)
+        if (cached['repo'] == repo and cached['against'] == pins and pin(cached['sha'])
+                and last['time'] <= cached['time'] <= cached['attempt'] <= now):
+            if not force and now - cached['attempt'] < (60 if cached['failed'] else 600):
+                return cached
+            last = cached
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    try:
+        sha, comparisons = lookup_main(repo, pins, last)
+        ref = dict(sha=sha, time=now, failed=False, comparisons=comparisons)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        ref = dict(last, failed=True)
+    ref.update(repo=repo, against=pins, attempt=now)
     save(path, ref)
     return ref
 
@@ -179,9 +287,11 @@ def units(spec, repo):
     return {c['name']: c for c in spec[repo]['containers']}
 
 
-def versions(spec, public):
-    ref = spec[PRIV]['ref']
+def versions(spec, public, ref=None):
+    if ref is None:
+        ref = spec[PRIV]['ref']
     private = reference(ref)
+    private['auto'] = spec[PRIV].get('auto') is True
     private['components'] = rows = {}
     entries = units(spec, PRIV)
     for role in ROLES:
@@ -289,13 +399,23 @@ def main():
             print(json.dumps(update(request, release=mode == ['--accept'])))
         elif mode == ['--plan']:
             print(json.dumps(plan(read(path))))
+        elif mode in (['--neuroai-auto', 'on'], ['--neuroai-auto', 'off']):
+            spec = read(path)
+            if mode[1] == 'on':
+                spec[PRIV]['auto'] = True
+                if private_ref(spec, force=True)['failed']:
+                    raise SystemExit('NeuroAI automatic check not enabled. Check GitHub access and key permissions.')
+            else:
+                spec[PRIV].pop('auto', None)
+            save(path, spec)
+            print('NeuroAI automatic check:', mode[1])
         elif not mode:
             spec = read(path)
             report = collect()
-            report['versions'] = versions(spec, public_ref(spec[PUB]['revision']))
+            report['versions'] = versions(spec, public_ref(spec[PUB]['revision']), private_ref(spec))
             save(TARGET / 'inventory.json', report)
         else:
-            raise SystemExit('expected --plan, --refresh or --accept')
+            raise SystemExit('expected --plan, --refresh, --accept or --neuroai-auto on|off')
 
 
 if __name__ == '__main__':

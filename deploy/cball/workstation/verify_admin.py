@@ -207,12 +207,26 @@ try:
     pairs=[['Example','Reviewer A'],['Demo','Reviewer B']]
     mutation('tags',model=models[0],pairs=pairs)
     assert req('management')['tags'][models[0]]==pairs
+    version='lab-v2.0-test'
+    result=mutation('tags',model=models[0],pairs=pairs,notes=['test only','lab'],display_version=version)
+    assert req('management')['display_versions']=={models[0]:version}
+    req('management',422,dict(action='tags',revision=result['data']['revision'],model=models[0],
+                              pairs=[],display_version='x'*33))
+    assert result['data']['tag_notes'][models[0]]==['test only','lab']
+    req('management',409,dict(action='tags',revision=data['revision'],model=models[0],pairs=[],notes=[]))
+    req('management',422,dict(action='tags',revision=result['data']['revision'],model=models[0],pairs=pairs,notes=[]))
+    assert req('management')['tag_notes'][models[0]]==['test only','lab']
+    studio=req('studio/models')
+    assert 'test only' not in str(studio) and version not in str(studio)
     req('v1/models',401)
     row=mutation('create',name='synthetic',models=models[:1])
     t=row['token']
     kid=row['data']['keys'][0]['id']
     assert t not in registry.FILE.read_text() and 'digest' not in str(req('management'))
-    assert [m['id'] for m in req('v1/models',key=t)['data']]==models[:1]
+    catalog=req('v1/models',key=t)
+    assert [m['id'] for m in catalog['data']]==models[:1] and version not in str(catalog)
+    assert catalog['data'][0]['model_version']=='a'*64
+    assert catalog['data'][0]['runtime_id']=='test-run'
     req('v1/chat/completions',403,dict(model=models[1],model_version='a'*64),t)
     mutation('scope',id=kid,models=models)
     assert len(req('v1/models',key=t)['data'])==2

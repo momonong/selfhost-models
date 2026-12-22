@@ -31,6 +31,9 @@ async function check(browser) {
   page.setDefaultTimeout(8500);
   const errors = [], calls = [];
   let mode = 'ok', probes = 0;
+  const management = {models:[voice.id,text.id],keys:[],revision:1,
+    tags:{[voice.id]:[['Research','Alex'],['Teaching','Casey']]}};
+  const marker = 'Fixture only <b>PRIVATE_NOTE</b>';
   page.on('pageerror', e => errors.push(e.name));
   await page.addInitScript(() => {
     window.writes = [];
@@ -47,15 +50,37 @@ async function check(browser) {
     }
     assert.equal(req.headers()['x-cball-studio'], '1');
     if (p === '/selfhost/management') {
-      assert.equal(req.method(), 'GET');
       if (mode === 'expired') return send({}, 401);
-      return send({models:[voice.id,text.id],keys:[],tags:{},revision:1});
+      if (req.method() === 'GET') return send(management);
+      const body=req.postDataJSON();
+      assert.equal(body.action,'tags');
+      if(management.revision===1){
+        assert.equal(body.model,voice.id);
+        assert.deepEqual(body.notes,[marker,'']);
+        assert.equal(body.display_version,'');
+      }else if(body.model===voice.id+'-v2.0'){
+        assert.deepEqual(body.notes,['v2 saved']);
+        assert.equal(body.display_version,'');
+      }else{
+        assert.equal(body.model,text.id+'-q4');
+        assert.deepEqual(body.notes,['']);
+      }
+      assert.deepEqual(body.pairs,management.tags[body.model]);
+      management.display_versions??={};
+      if(body.display_version)management.display_versions[body.model]=body.display_version;
+      else delete management.display_versions[body.model];
+      assert.equal(body.revision,management.revision);
+      management.tag_notes={...management.tag_notes,[body.model]:body.notes};
+      management.revision++;
+      return send({data:management});
     }
     if (p === '/selfhost/inventory') return send({
       time:Date.now()/1000 - (mode==='old' ? 500 : 0), projects:{'cball-selfhost':[6,6]},
       images:Object.fromEntries(['asr','llm','llama','cball-gateway','portal','proxy'].map(k=>['cball-selfhost/'+k,['sample','running']])),
       versions:{'neuroai':{
-        checked:Math.floor(Date.now()/1000)-(mode==='stale-ref' ? 90000 : 0), failed:false,remote:'b'.repeat(40),
+        auto:mode.startsWith('auto-'),
+        checked:Math.floor(Date.now()/1000)-(mode==='stale-ref' ? 90000 : mode==='auto-expired' ? 1300 : 0),
+        failed:mode==='auto-failed',remote:'b'.repeat(40),
         components:{
           backend:{state:'verified',deployed:'b'.repeat(40)},
           frontend:{state:'changed',expected:'a'.repeat(40),observed:'PRIVATE_MARKER'},
@@ -229,6 +254,22 @@ async function check(browser) {
   await wait('#versions175','版本紀錄過期');
   assert.doesNotMatch(await version('core').innerText(),/有新版可更新/);
   assert.match(await version('frontend').innerText(),/部署內容異動/);
+  assert.match(await page.locator('.version-note').innerText(),/24 小時/);
+  mode='auto-failed';
+  await click('reloadOps');
+  await wait('#versions175','GitHub 待核對');
+  assert.doesNotMatch(await version('core').innerText(),/有新版可更新/);
+  assert.match(await page.locator('.version-note').innerText(),/每 10 分鐘/);
+  assert.doesNotMatch(await page.locator('.version-note').innerText(),/24 小時/);
+  mode='auto-expired';
+  await click('reloadOps');
+  await wait('#versions175','版本紀錄過期');
+  assert.match(await version('backend').innerText(),/版本紀錄過期/);
+  assert.match(await version('selfhost').innerText(),/核對一致/);
+  mode='auto-fresh';
+  await click('reloadOps');
+  await wait('#versions175','有新版可更新');
+  assert.match(await version('backend').innerText(),/核對一致/);
   mode='old';
   await click('reloadOps');
   await wait('#versions175','工作站資料過期');
@@ -236,6 +277,264 @@ async function check(browser) {
   assert.doesNotMatch(await copied(),/核對一致|有新版可更新/);
   assert.deepEqual(calls,['asr','suggest','chat']);
   console.log('PASS version drift, independent services, expiry, copy, 4 widths');
+  const screenshot=async name=>{
+    if(!process.env.CBALL_SCREENSHOTS)return;
+    const html=await page.evaluate(()=>{
+      const doc=document.documentElement.cloneNode(true);
+      doc.querySelectorAll('script').forEach(s=>s.remove());
+      return '<!doctype html>'+doc.outerHTML;
+    });
+    fs.writeFileSync(path.join(process.env.CBALL_SCREENSHOTS,name+'.html'),html);
+  };
+  mode='ok';
+  await page.setViewportSize({width:1440,height:900});
+  await page.locator('[data-page=connect]').click();
+  const copies=page.locator('#guides .guide-copy');
+  const styles=await copies.evaluateAll(buttons=>buttons.map(b=>{
+    const s=getComputedStyle(b);return [s.backgroundColor,s.color,s.borderColor].join(' ');
+  }));
+  assert.equal(styles.length,4);
+  assert.equal(new Set(styles).size,1,'all four AI copies have the same priority');
+  await screenshot('guides');
+  await page.locator('[data-page=labels]').click();
+  await wait('#modelList','Research');
+  const table=page.locator('#modelList'), viewer=page.locator('#noteViewer');
+  const notes=table.locator('.readNote');
+  const edit=page.getByRole('button',{name:'編輯標籤 '+voice.id,exact:true});
+  assert.equal(await notes.count(),0);
+  await edit.click();
+  const editor=page.locator('#editor');
+  const memo=editor.locator('textarea').first();
+  assert.equal(await memo.isVisible(),false);
+  await editor.locator('summary').first().click();
+  await memo.fill(marker);
+  await editor.locator('summary').first().click();
+  assert.equal(await memo.isVisible(),false);
+  await click('applyEdit');
+  await wait('#notice','已儲存');
+  assert.equal(await page.locator('#toggleNotes,#noteHeading').count(),0);
+  assert.equal(await notes.count(),1);
+  assert.doesNotMatch(await table.innerHTML(),/PRIVATE_NOTE/);
+  await notes.first().click();
+  assert.equal(await viewer.locator('#noteText').textContent(),marker);
+  assert.equal(await viewer.locator('#noteText b').count(),0);
+  assert.match(await viewer.innerText(),/Research/);
+  await page.keyboard.press('Escape');
+  assert.equal(await viewer.isVisible(),false);
+  assert.equal(await viewer.locator('#noteText').textContent(),'');
+  assert.ok(await notes.first().evaluate(x=>x===document.activeElement));
+  const filterBy=mode=>page.locator('#modelFilter [data-filter="'+mode+'"]').click();
+  await filterBy('pending');
+  await wait('#noModels','沒有符合');
+  await filterBy('all');
+
+  const longNote='PRIVATE_NOTE\n'+'長'.repeat(180)+'\n'+'a'.repeat(106);
+  assert.equal(longNote.length,300);
+  const ids=['whisper-all19-v1.9','whisper-all19-v2.0','whisper-all19-v2.1',
+             'whisper-all19-zh-tw-interview-202612-v2.2-rc1','whisper-small-v1.0',
+             'whisper-all19-v2.10-rc2','whisper-all19-v2.10','whisper-all19-v2.9'];
+  for(const id of ids){
+    management.tags[id]=[['Research','Alex']];
+    management.tag_notes[id]=[longNote];
+  }
+  management.tag_notes[voice.id][1]='Casey only';
+  management.tags[ids[1]]=[['V2 project','Riley']];
+  management.tag_notes[ids[1]]=['Only for 2.0'];
+  const q4=text.id+'-q4', q8=text.id+'-q8';
+  management.tags[q8]=[['Review','Alex']];
+  management.tags[q4]=[['Teaching','Casey']];
+  management.display_versions[voice.id]='v1.0';
+  await page.locator('[data-page=connect]').click();
+  await page.locator('[data-page=labels]').click();
+  await wait('#modelList',ids[4]);
+  const cards=table.locator('.model-card');
+  const cardIds=()=>cards.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label')));
+  const firstCard=cards.filter({has:page.locator('select[aria-label="切換 whisper-all19 的版本"]')});
+  const choose=firstCard.locator('select');
+  assert.deepEqual(await cardIds(),[text.id,q4,q8,ids[6],ids[3],ids[4]]);
+  assert.deepEqual(await choose.locator('option').allTextContents(),
+    ['v2.10','v2.10-rc2','v2.9','v2.1','v2.0','v1.9','v1.0']);
+  assert.equal(await choose.inputValue(),ids[6]);
+  assert.equal(await notes.count(),3);
+  const gemma=table.locator('[aria-label="'+q4+'"]'), other=table.locator('[aria-label="'+q8+'"]');
+  const versionBadge=gemma.locator('.model-version');
+  const versionField=editor.getByRole('textbox',{name:'版本號（選填）',exact:true});
+  assert.equal(await table.locator('[data-kind=text] select').count(),0);
+  assert.match(await gemma.innerText(),/量化 Q4/);
+  assert.match(await other.innerText(),/量化 Q8/);
+  assert.equal(await versionBadge.isVisible(),false);
+  await gemma.locator('.edit-tags').click();
+  assert.equal(await versionField.inputValue(),'');
+  assert.equal(await versionField.getAttribute('maxlength'),'32');
+  await versionField.fill('  Lab-R2.7  ');
+  await click('applyEdit');
+  await editor.waitFor({state:'hidden'});
+  assert.match(await versionBadge.innerText(),/Lab-R2\.7/);
+  assert.equal(await other.locator('.model-version').isVisible(),false);
+  assert.match(await other.innerText(),/Review/);
+  await page.locator('[data-page=connect]').click();
+  await page.locator('[data-page=labels]').click();
+  const lookup=page.locator('#modelSearch');
+  await lookup.fill('lab-r2');
+  assert.equal(await cards.count(),1);
+  assert.equal(await gemma.locator('.model-identity').innerText(),q4);
+  assert.match(await gemma.innerText(),/量化 Q4/);
+  await gemma.locator('.edit-tags').click();
+  assert.equal(await versionField.inputValue(),'Lab-R2.7');
+  await versionField.fill('');
+  await click('applyEdit');
+  await editor.waitFor({state:'hidden'});
+  assert.equal(await cards.count(),0);
+  await click('clearFilter');
+  assert.equal(await versionBadge.isVisible(),false);
+  assert.deepEqual(management.display_versions,{[voice.id]:'v1.0'});
+  management.display_versions[q8]='Lab-private-fixture';
+  assert.doesNotMatch(await table.innerHTML(),/PRIVATE_NOTE|Casey only|Only for 2.0/);
+  await choose.selectOption(ids[1]);
+  assert.ok((await firstCard.innerText()).includes(ids[1]));
+  assert.match(await firstCard.innerText(),/V2 project/);
+  assert.doesNotMatch(await firstCard.innerText(),/Research/);
+  await firstCard.locator('.readNote').click();
+  assert.equal(await viewer.locator('#noteText').textContent(),'Only for 2.0');
+  await page.keyboard.press('Escape');
+  await firstCard.getByRole('button',{name:'編輯標籤 '+ids[1],exact:true}).click();
+  assert.equal(await editor.locator('.tag-id').textContent(),ids[1]);
+  assert.equal(await memo.isVisible(),false);
+  await editor.locator('summary').first().click();
+  assert.equal(await memo.inputValue(),'Only for 2.0');
+  await memo.fill('v2 saved');
+  await click('applyEdit');
+  await editor.waitFor({state:'hidden'});
+  assert.equal(await choose.inputValue(),ids[1]);
+  assert.deepEqual(management.tag_notes[ids[1]],['v2 saved']);
+  assert.deepEqual(management.tag_notes[voice.id],[marker,'Casey only']);
+  await choose.selectOption(ids[0]);
+  await firstCard.locator('.readNote').click();
+  assert.equal(await viewer.locator('#noteText').textContent(),longNote);
+  await page.keyboard.press('Escape');
+  await choose.selectOption(ids[1]);
+  await firstCard.locator('.readNote').click();
+  assert.equal(await viewer.locator('#noteText').textContent(),'v2 saved');
+  await page.keyboard.press('Escape');
+  assert.match(await firstCard.innerText(),/尚未部署/);
+  await filterBy('registered');
+  assert.equal(await cards.count(),2);
+  assert.equal(await table.locator('select').count(),0);
+  await filterBy('all');
+  assert.equal(await choose.inputValue(),ids[1]);
+  const search=page.locator('#modelSearch');
+  await search.fill('Riley');
+  assert.deepEqual(await cardIds(),[ids[1]]);
+  assert.equal(await table.locator('select').count(),0);
+  await search.fill('PRIVATE_NOTE');
+  await wait('#noModels','沒有符合');
+  await click('clearFilter');
+  assert.deepEqual(await cardIds(),[text.id,q4,q8,ids[1],ids[3],ids[4]]);
+  await search.fill('V2.2-rc1');
+  assert.equal(await cards.count(),1);
+  assert.ok((await table.innerText()).includes(ids[3]));
+  await filterBy('registered');
+  await wait('#noModels','沒有符合');
+  await filterBy('all');
+  await search.fill('');
+  await choose.selectOption(voice.id);
+  await screenshot('labels');
+  for(const width of [1440,1024,844,768,390,375,320]) {
+    await page.setViewportSize({width,height:width===844?390:900});
+    await page.emulateMedia({reducedMotion:width===375?'reduce':'no-preference',colorScheme:width===390?'dark':'light'});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'notes overflow '+width);
+    const lightPicker=await choose.evaluate(select=>{
+      const style=getComputedStyle(select);
+      return style.colorScheme==='light' && style.backgroundColor==='rgb(255, 255, 255)' &&
+        [...select.options].every(option=>{
+          const s=getComputedStyle(option);
+          return ['rgb(255, 255, 255)','rgb(229, 244, 236)'].includes(s.backgroundColor)
+            && s.color==='rgb(24, 43, 39)';
+        });
+    });
+    assert.ok(lightPicker,'readable version menu '+width);
+    if(width===390&&await page.evaluate(()=>CSS.supports('appearance','base-select'))){
+      await choose.click();
+      assert.ok(await choose.evaluate(s=>s.matches(':open') &&
+        getComputedStyle(s,'::picker(select)').backgroundColor==='rgb(255, 255, 255)'));
+      await page.keyboard.press('Escape');
+      assert.equal(await choose.inputValue(),voice.id);
+    }
+    assert.ok(await table.locator('button,select').evaluateAll(nodes=>nodes.every(el=>{
+      const rect=el.getBoundingClientRect();
+      return rect.width>=44 && rect.height>=44;
+    })),'control size '+width);
+    assert.ok(await cards.evaluateAll(nodes=>nodes.every(el=>el.scrollWidth<=el.clientWidth)),'card overflow '+width);
+    const fitsLargeText=await page.locator('#labels').evaluate(section=>{
+      const root=document.documentElement, original=root.style.fontSize;
+      try{
+        root.style.fontSize='200%';
+        return [section,...section.querySelectorAll('#modelFilter, .model-card, .tag-line')]
+          .every(el=>el.scrollWidth<=el.clientWidth+1);
+      }finally{root.style.fontSize=original}
+    });
+    assert.ok(fitsLargeText,'model labels overflow at 200% text size '+width);
+    await choose.selectOption(ids[2]);
+    assert.ok((await firstCard.innerText()).includes(ids[2]));
+    await choose.selectOption(voice.id);
+    assert.ok(await table.locator('.tag-person').first().evaluate(x=>x.offsetHeight<35),
+              'short user name wraps '+width);
+    const longRow=cards.filter({hasText:ids[3]});
+    const height=await table.evaluate(t=>t.offsetHeight);
+    await longRow.locator('.readNote').click();
+    assert.equal(await viewer.locator('#noteText').textContent(),longNote);
+    assert.ok((await viewer.innerText()).includes(ids[3]));
+    assert.doesNotMatch(await viewer.innerText(),/Casey only/);
+    assert.ok(await viewer.evaluate(el=>el.scrollWidth<=el.clientWidth && el.offsetHeight<=innerHeight),
+              'long note viewport '+width);
+    assert.equal(await table.evaluate(t=>t.offsetHeight),height);
+    if(width===390) await page.mouse.click(2,2);
+    else await viewer.getByRole('button',{name:'關閉'}).click();
+    assert.equal(await viewer.isVisible(),false);
+    await firstCard.locator('.readNote').nth(1).click();
+    assert.equal(await viewer.locator('#noteText').textContent(),'Casey only');
+    assert.match(await viewer.innerText(),/Teaching/);
+    await page.keyboard.press('Escape');
+    assert.equal(await table.evaluate(t=>t.offsetHeight),height);
+    await edit.click();
+    assert.equal(await editor.locator('textarea:visible').count(),0);
+    await editor.locator('summary').first().click();
+    assert.equal(await memo.inputValue(),marker);
+    assert.ok((await memo.boundingBox()).height<=132,'short note should leave the other controls visible');
+    assert.ok(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth),'edit overflow '+width);
+    if(process.env.CBALL_SCREENSHOTS) {
+      await editor.screenshot({path:path.join(process.env.CBALL_SCREENSHOTS,'edit-'+width+'.png')});
+    }
+    await editor.locator('summary').nth(1).click();
+    assert.equal(await editor.locator('textarea:visible').count(),1);
+    assert.equal(await memo.isVisible(),false);
+    await page.keyboard.press('Escape');
+  }
+  // Refresh after an explicit selection. A manual version wins over the ID suffix.
+  const q4old=q4+'-v1.9', q4next=q4+'-v2.0';
+  management.tags[q4old]=[['Release','A']];
+  management.tags[q4next]=[['Release','B']];
+  management.display_versions[q4old]='v3.0';
+  await page.locator('[data-page=connect]').click();
+  await page.locator('[data-page=labels]').click();
+  const q4Versions=table.getByRole('combobox',{name:'切換 '+q4+' 的版本',exact:true});
+  await q4Versions.waitFor();
+  assert.equal(await choose.inputValue(),ids[6]);
+  assert.equal(await q4Versions.inputValue(),q4old);
+  assert.deepEqual(await q4Versions.locator('option').allTextContents(),['v3.0','v2.0']);
+  assert.deepEqual((await cardIds()).slice(0,4),[text.id,q4,q4old,q8]);
+  await q4Versions.selectOption(q4next);
+  assert.match(await table.locator('[aria-label="'+q4next+'"]').innerText(),/量化 Q4/);
+  assert.match(await other.innerText(),/量化 Q8/);
+  await page.locator('[data-page=connect]').click();
+  for(const button of await copies.all()){
+    const before=await page.evaluate(()=>window.writes.length);
+    await button.click();
+    assert.equal(await page.evaluate(()=>window.writes.length),before+1);
+    assert.doesNotMatch(await copied(),/PRIVATE_NOTE|Casey|Alex|v2 saved|V2 project|Riley|Lab-private-fixture/);
+  }
+  assert.deepEqual(calls,['asr','suggest','chat']);
+  console.log('PASS matching guide actions, single-note dialog, 300 characters, sorted ID cards, independent quantization, latest versions and light menu, search, editing, escaping, 7 widths and privacy');
   assert.deepEqual(errors,[]);
   console.log('PASS diagnostics, explicit copy, health check, no GPU on failure, 3 pinned probes, 4 widths');
 }

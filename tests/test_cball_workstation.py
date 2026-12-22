@@ -85,3 +85,77 @@ def test_workstation_build_with_only_tracked_files(tmp_path):
     override.write_text(json.dumps(site), encoding="utf-8")
     result = subprocess.run(cmd, cwd=tmp_path, capture_output=True)
     assert result.returncode != 0 and b"Invalid station display field" in result.stderr
+
+
+def test_display_versions_are_optional_private_and_per_model_id(registry):
+    q4, q8 = "gemma-3-12b-it-q4", "gemma-3-12b-it-q8"
+    data = registry.initial([q4])
+    registry.change(data, dict(action="create", name="fixture", models=[q4]))
+    key = data["keys"][0].copy()
+    request = dict(action="tags", model=q4, pairs=[["Demo", "A"]], notes=["fixture"])
+    registry.change(data, request)
+    assert not data.get("display_versions")  # No version inferred from q4.
+    registry.change(data, dict(request, display_version="  v1.2-rc1  "))
+    registry.change(data, dict(action="tags", model=q8, pairs=[], display_version="2.0"))
+    registry.save(data)
+    data = registry.read()
+    # An old editor, or a change to project assignments, must not erase the label.
+    registry.change(data, dict(request, pairs=[["Demo", "B"]]))
+    assert registry.view(data)["display_versions"] == {q4: "v1.2-rc1", q8: "2.0"}
+    assert data["models"] == [q4] and data["keys"] == [key]
+    assert "model_version" not in data
+    registry.change(data, dict(request, display_version=""))
+    assert data["display_versions"] == {q8: "2.0"}
+    assert data["tag_notes"][q4] == ["fixture"] and data["tags"][q4] == request["pairs"]
+
+
+@pytest.mark.parametrize("version", [None, False, 123, [], "x"*33, "a\nb", "\u202eabc", "\ud800"])
+def test_invalid_display_version_is_atomic(registry, version):
+    data = registry.initial(["demo"])
+    change = dict(action="tags", model="demo", pairs=[["A", "B"]], notes=["kept"])
+    registry.change(data, dict(change, display_version="v"*32))
+    with pytest.raises(ValueError):
+        registry.change(data, dict(change, pairs=[], notes=[], display_version=version))
+    assert data["display_versions"] == {"demo": "v"*32}
+    assert data["tags"]["demo"] == [["A", "B"]] and data["tag_notes"]["demo"] == ["kept"]
+
+
+def test_notes_follow_the_tag_and_keep_existing_keys_and_old_clients_working(registry):
+    data = registry.initial(["asr"])
+    data.pop("tag_notes", None)  # Pre-upgrade registry.
+    token = registry.change(data, dict(action="create", name="fixture", models=["asr"]))
+    key = data["keys"][0].copy()
+    a, b = ["Research", "A"], ["Teaching", "B"]
+    request = dict(action="tags", model="asr", pairs=[a, b])
+    registry.change(data, dict(request, notes=["  第一行\n第二行  ", "<b>plain text</b>"]))
+    registry.save(data)
+    data = registry.read()
+    assert registry.view(data)["tag_notes"]["asr"] == ["第一行\n第二行", "<b>plain text</b>"]
+    assert data["tags"]["asr"] == [a, b] and data["keys"] == [key]
+    assert token not in str(registry.view(data))
+    registry.change(data, dict(request, pairs=[b, a, a]))  # Old editor, no note property.
+    assert data["tag_notes"]["asr"] == ["<b>plain text</b>", "第一行\n第二行"]
+    registry.change(data, dict(request, pairs=[a, b], notes=["", "教學用"]))
+    assert data["tag_notes"]["asr"] == ["", "教學用"]
+    registry.change(data, dict(request, pairs=[a]))
+    assert "asr" not in data["tag_notes"]
+    registry.change(data, dict(request, pairs=[a], notes=["memo"]))
+    registry.change(data, dict(request, pairs=[], notes=[]))
+    assert not data["tags"] and not data["tag_notes"] and data["keys"] == [key]
+
+
+@pytest.mark.parametrize("notes", [None, "", [], [1], ["ok", "extra"], ["bad\0"], ["a"*301],
+                                    ["private\u202e"], ["\ud800"]])
+def test_invalid_notes_do_not_mutate_tags(registry, notes):
+    data = registry.initial(["asr"])
+    with pytest.raises(ValueError):
+        registry.change(data, dict(action="tags", model="asr", pairs=[["old", ""]], notes=notes))
+    assert not data["tags"] and not data.get("tag_notes")
+
+
+def test_conflicting_notes_cannot_be_silently_deduplicated(registry):
+    data = registry.initial(["asr"])
+    with pytest.raises(ValueError):
+        registry.change(data, dict(action="tags", model="asr", pairs=[["A", "B"], ["A ", "B"]],
+                                   notes=["one", "two"]))
+    assert not data["tags"] and not data.get("tag_notes")

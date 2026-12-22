@@ -153,7 +153,7 @@ for (const [name, hint, make] of [
   intro.append(node('h3', name), node('small', hint));
   tools.className = 'tools';
   const read = actionButton('閱讀', () => writeDoc(name, make()), 'guide-read');
-  const copy = actionButton('複製給 AI', null, 'guide-copy' + (make === quickstart ? ' primary' : ''));
+  const copy = actionButton('複製給 AI', null, 'guide-copy');
   read.setAttribute('aria-label', '閱讀「' + name + '」');
   copy.setAttribute('aria-label', '複製「' + name + '」給 AI');
   enableGuideCopy(copy, name, make);

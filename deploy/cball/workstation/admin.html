@@ -1,11 +1,49 @@
 <section id="labels" class="panel manage" hidden>
-<p>同一個模型可以標記多組專案與使用者。標籤不會改變 API 存取權限。</p>
-<div class="listbar"><b id="modelCount"></b><label class="filter">部署狀態<select id="modelFilter"><option value="all">全部狀態</option><option value="registered">已登錄</option><option value="pending">尚未部署</option></select></label></div>
-<table id="modelList" aria-label="各模型的專案與使用者">
-<thead><tr><th scope="col">模型</th><th scope="col">專案</th><th scope="col">使用者</th><th scope="col">部署狀態</th><th scope="col">操作</th></tr></thead>
-</table><p id="noModels" hidden>沒有符合條件的模型。</p>
-<div class="related"><span>模型可在部署前先加上標籤。</span><button id="deployGuide">查看新增模型說明</button></div>
+<p class="label-intro" id="modelSummary">讀取模型標籤中…</p>
+<div class="listbar">
+ <div id="modelFilter" role="group" aria-label="依部署狀態篩選模型 ID">
+  <button type="button" data-filter="all" aria-pressed="true">全部 <span></span></button>
+  <button type="button" data-filter="registered" aria-pressed="false">已登錄 <span></span></button>
+  <button type="button" data-filter="pending" aria-pressed="false">尚未部署 <span></span></button>
+ </div>
+ <label class="model-search">
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+  <input type="search" id="modelSearch" aria-label="搜尋模型名稱、ID、版本號、專案或使用者" placeholder="模型、版本、專案或使用者" autocomplete="off" aria-controls="modelList">
+ </label>
+</div>
+<div id="modelCount" class="registry-sr" role="status"></div>
+<div id="modelList" aria-label="模型與標籤"></div>
+<div id="noModels" hidden><b>沒有符合條件的模型</b>
+<button type="button" id="clearFilter">清除篩選</button></div>
+<div class="related"><span>版本號與標籤僅供管理，不會切換模型或變更 API 權限。</span><button id="deployGuide">新增模型說明</button></div>
 </section>
+<template id="modelCard">
+ <section class="model-card">
+  <div class="model-banner">
+   <svg class="model-trace" viewBox="0 0 200 70" preserveAspectRatio="none" aria-hidden="true" fill="none" stroke="currentColor"></svg>
+   <div class="model-symbol" aria-hidden="true"></div>
+   <div class="model-title"><h2></h2><small class="model-version" hidden></small></div>
+   <span class="model-status"></span>
+   <code class="model-identity"></code>
+  </div>
+  <div class="assignments">
+   <div class="tag-line tag-head">
+    <span>專案</span><span>使用者</span>
+    <button class="edit-tags" type="button" title="編輯標籤"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" fill="none"><path d="m4 15 12-12a2.7 2.7 0 0 1 4 4L8 19l-5 1zM14 5l4 4"/></svg><span>編輯標籤</span></button>
+   </div>
+   <div class="tag-rows"></div>
+  </div>
+ </section>
+</template>
+<template id="voiceGlyph">
+ <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3.3" aria-hidden="true"><path d="M5 18v4m6-10v16m6-22v28m6-20v12m6-16v20m6-13v6"/></svg>
+</template>
+<template id="textGlyph">
+ <svg viewBox="0 0 40 40" fill="currentColor" aria-hidden="true"><path d="M17 5Q19 19 32 22Q19 24 17 38Q14 24 2 22Q14 19 17 5Z"/><path opacity=".75" d="M30 1Q31 9 38 10Q31 11 30 19Q28 11 22 10Q28 9 30 1Z"/></svg>
+</template>
+<template id="modelGlyph">
+ <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" aria-hidden="true"><path d="m20 4 15 8-15 8-15-8zM5 20l15 8 15-8M5 28l15 8 15-8"/></svg>
+</template>
 <section id="keys" class="panel manage" hidden>
 <p>每套服務使用自己的金鑰。只授權必要模型。輪替或撤銷後，舊金鑰無法發出新請求。</p>
 <div class="muted">內部服務 · NeuroAI 與管理工作台的憑證由主機管理，不可在此查看或撤銷。</div>
@@ -77,6 +115,12 @@
 </section>
 <div id="guideFeedback" class="guide-feedback" role="status" aria-atomic="true"></div>
 <template id="guideCopyIcon"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M15 5v-1a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h1"/><rect x="9" y="8" width="12" height="14" rx="2"/></svg></template>
+<template id="removeTagIcon"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/></svg></template>
+<template id="noteIcon"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10l-6 6H6a2 2 0 0 1-2-2z"/><path d="M14 21v-5a1 1 0 0 1 1-1h5M8 8h8M8 12h5"/></svg></template>
+<dialog id="noteViewer" class="manage" aria-labelledby="noteTitle" aria-describedby="noteOwner noteModel">
+<div class="dialog-heading"><h2 id="noteTitle">標籤備註</h2><button type="button" class="dialog-close" aria-label="關閉" autofocus></button></div>
+<div class="note-body"><b id="noteOwner"></b><code id="noteModel"></code><p id="noteText"></p></div>
+</dialog>
 <dialog id="editor" class="manage" aria-labelledby="editTitle">
 <form id="editing">
 <div class="dialog-heading"><h2 id="editTitle"></h2><button type="button" id="dismiss" class="dialog-close" aria-label="關閉"></button></div>

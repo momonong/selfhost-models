@@ -56,6 +56,15 @@ def label(s):
     return s.strip()
 
 
+def tag_note(value):
+    if not isinstance(value, str) or len(value) > 300:
+        raise ValueError
+    # Keep ordinary multiline text. Reject control characters, invalid Unicode and bidi overrides.
+    if any(not ch.isprintable() and ch not in '\n\u3000' for ch in value):
+        raise ValueError
+    return value.strip()
+
+
 def change(data, req):
     action=req['action']
     now=int(time.time())
@@ -64,20 +73,42 @@ def change(data, req):
         pairs=req['pairs']
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*',model) or not isinstance(pairs,list) or len(pairs)>32:
             raise ValueError
-        result=[]
-        for pair in pairs:
+        # Portal metadata only. Never use the display label for a gateway model_version pin.
+        version = req.get('display_version', '')
+        if not isinstance(version, str) or len(version) > 32 or not version.isprintable():
+            raise ValueError
+        version = version.strip()
+        # Old clients send only pairs. Preserve existing notes by identity, not by row number.
+        previous = data['tags'].get(model, [])
+        old_notes = data.get('tag_notes', {}).get(model, [])
+        existing = {tuple(pair): note for pair, note in zip(previous, old_notes)}
+        notes = req.get('notes', [])
+        if 'notes' in req and (not isinstance(notes, list) or len(notes) != len(pairs)):
+            raise ValueError
+        result = {}
+        for index, pair in enumerate(pairs):
             if not isinstance(pair,list) or len(pair)!=2:
                 raise ValueError
             project,user=pair
             if not isinstance(project,str) or not isinstance(user,str) or not (project.strip() or user.strip()):
                 raise ValueError
-            value=[label(x) if x.strip() else '' for x in pair]
-            if value not in result:
-                result.append(value)
+            value = tuple(label(x) if x.strip() else '' for x in pair)
+            note = tag_note(notes[index]) if 'notes' in req else existing.get(value, '')
+            if value in result and result[value] != note:
+                raise ValueError
+            result[value] = note
+        if version:
+            data.setdefault('display_versions', {})[model] = version
+        elif 'display_version' in req:  # Explicit clear. Omission by an older editor preserves it.
+            data.get('display_versions', {}).pop(model, None)
         if result:
-            data['tags'][model]=result
+            data['tags'][model] = [list(pair) for pair in result]
         else:
-            data['tags'].pop(model,None)
+            data['tags'].pop(model, None)
+        if any(result.values()):
+            data.setdefault('tag_notes', {})[model] = list(result.values())
+        else:
+            data.get('tag_notes', {}).pop(model, None)
         return None
     if action=='create':
         key={'id':secrets.token_hex(8),'name':label(req['name']),'created':now}

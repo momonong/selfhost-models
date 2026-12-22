@@ -41,11 +41,11 @@
 <table class="versions175" aria-labelledby="revHeading">
 <thead><tr><th scope="col">服務</th><th scope="col">分支</th><th scope="col">部署版本</th><th scope="col">GitHub 版本</th><th scope="col">核對結果</th><th scope="col">GitHub 核對時間（台灣）</th></tr></thead>
 <tbody id="versions175"></tbody></table>
-<p class="version-note">每分鐘核對容器和程式掛載。Selfhost 每 10 分鐘查詢 GitHub。NeuroAI 使用維護端最近一次核對的紀錄，超過 24 小時會標示過期。</p>
+<p class="version-note">每分鐘核對容器和程式掛載。<span id="versionSchedule">等待工作站回報核對方式。</span></p>
 <details class="version-help"><summary>如何判讀版本差異</summary>
 <p><b>有新版可更新</b>　GitHub 有較新的提交。NeuroAI 只比對該服務與共用的程式目錄。可先查看差異，確認是否需要部署。</p>
 <p><b>部署內容異動</b>　映像、版本標記或掛載與上次驗收不符。先核對實際部署，驗收通過後再登記。</p>
-<p><b>版本紀錄過期</b>　請維護者更新 GitHub 紀錄。上方「更新狀態」只重讀工作站最新盤點。</p>
+<p><b>版本紀錄過期</b>　請檢查工作站排程、網路與 GitHub 讀取權限。上方「更新狀態」只重讀工作站最新盤點。</p>
 </details>
 <div class="metric"><div><small>GPU 記憶體 · 使用 / 總量</small><strong id="gpu">—</strong></div><div><small>SSD /data · 使用 / 總量</small><strong id="disk">—</strong></div></div>
 <h2>服務與部署位置</h2><p>工作站 175 搭載 RTX 5090。外部 TCP 80、443 由路由器轉至 @@host@@ 的 Nginx。下方數字為運行中容器數與總數。</p>

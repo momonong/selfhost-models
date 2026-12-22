@@ -13,10 +13,14 @@ function card(list,title,desc){
 }
 async function management(payload){
  const options={cache:'no-store',redirect:'error',headers:{...authHeaders}};
- if(payload){options.method='POST';options.headers['Content-Type']='application/json';options.body=JSON.stringify(payload)}
+ if(payload){
+  options.method='POST';options.headers['Content-Type']='application/json';options.body=JSON.stringify(payload);
+  if(new TextEncoder().encode(options.body).length>16384)throw Error('這次儲存的內容超過 16 KiB，請縮短備註或標籤。');
+ }
  const r=await fetch('/selfhost/management',options);
  if(r.status===401){location.replace('/selfhost/');throw Error('請重新登入')}
  if(r.status===409)throw Error('資料已變更。請取消後重新開啟此頁籤。');
+ if(r.status===422&&payload?.action==='tags')throw Error('請檢查版本號、標籤與備註。同一組專案和使用者只能有一則備註。');
  if(r.status===422)throw Error('請檢查名稱、標籤和選用模型，名稱不可重複。');
  if(!r.ok)throw Error('操作未完成，請重新整理檢查。');
  return r.json();
@@ -25,62 +29,209 @@ async function loadManagement(){
  const n=++requestNo;
  try{
   const data=await management();if(n!==requestNo)return;
+  selectedTags.clear();
   registryState=data;renderManagement();notifyAdmin('');
  }catch(e){notifyAdmin(e.message,true)}
 }
-function renderModels(){
- const table=el('modelList');
- for(const body of Array.from(table.tBodies))body.remove();
- if(!registryState)return;
- const {models,tags}=registryState;
- const filter=el('modelFilter').value;
- const ids=[...new Set([...models,...Object.keys(tags)])];
- for(const id of ids){
-  const registered=models.includes(id);
-  if(filter!=='all'&&registered!==(filter==='registered'))continue;
-  const pairs=Object.hasOwn(tags,id)&&tags[id].length?tags[id]:[['','']];
-  const group=table.createTBody();
-  for(const [index,[project,user]] of pairs.entries()){
-   const row=group.insertRow();
-   if(index===0){
-    const label=node('th','');
-    label.scope='rowgroup';label.rowSpan=pairs.length;
-    const name=typeof displayName(id)==='string'?displayName(id):id;
-    label.append(node('b',name));
-    if(name!==id)label.append(node('code',id));
-    row.append(label);
-   }
-   for(const [header,value] of [['專案',project],['使用者',user]]){
-    const cell=row.insertCell();
-    cell.dataset.label=header;
-    if(!value){cell.textContent='—';continue}
-    const text=node('span',value);
-    if(header==='使用者'){
-     const initial=node('span',Array.from(value)[0]);
-     initial.className='initial';
-     initial.setAttribute('aria-hidden','true');
-     initial.style.setProperty('--identity',String(value.codePointAt(0)*137%360));
-     text.prepend(initial);
-    }
-    cell.append(text);
-   }
-   if(index===0){
-    const status=row.insertCell(),actions=row.insertCell();
-    status.rowSpan=actions.rowSpan=pairs.length;
-    status.className='registration';actions.className='actions';
-    const badge=node('span',registered?'已登錄':'尚未部署');
-    badge.className=registered?'registered':'waiting';
-    status.append(badge);
-    const button=actionButton('編輯標籤',()=>edit('tags',{id}));
-    button.setAttribute('aria-label','編輯標籤 '+id);
-    actions.append(button);
-   }
+function modelNotes(id){
+ const notes=registryState.tag_notes;
+ return notes&&Object.hasOwn(notes,id)?notes[id]:[];
+}
+setupDialog(el('noteViewer'),()=>{
+ for(const id of ['noteOwner','noteModel','noteText'])el(id).textContent='';
+});
+function noteButton(id,project,user,note){
+ const owner=[project,user].filter(Boolean).join(' · ');
+ const button=actionButton('',()=>{
+  el('noteOwner').textContent=owner;
+  el('noteModel').textContent=id;
+  el('noteText').textContent=note;
+  el('noteViewer').showModal();
+  el('noteViewer').scrollTop=0;
+ },'readNote');
+ button.title='查看備註';
+ button.setAttribute('aria-label','查看備註 '+id+' '+owner);
+ button.setAttribute('aria-haspopup','dialog');
+ button.append(el('noteIcon').content.cloneNode(true),node('span','備註'));
+ return button;
+}
+// Suffixes are a display convention only. Every read and edit still uses the exact ID.
+const selectedTags=new Map();
+function displayVersion(id){
+ const versions=registryState.display_versions;
+ return id&&versions&&Object.hasOwn(versions,id)?versions[id]:'';
+}
+// Only the version is removable. The quantization stays in the card's model ID.
+function modelEntry(id){
+ const suffix=id.match(/^(.+)-(v\d+(?:\.\d+)*(?:-(?:rc|alpha|beta)\d+)?)(-q[234568](?:_[01]|_k(?:_[sml])?)?)?$/i);
+ const base=suffix?suffix[1]+(suffix[3]||''):id;
+ const quant=base.match(/-(q[234568](?:_[01]|_k(?:_[sml])?)?)$/i);
+ const stem=quant?base.slice(0,quant.index):base;
+ const quantization=quant?'量化 '+quant[1].toUpperCase():'';
+ const family=stem.match(/^(whisper-all19|whisper-small|gemma-3-12b-it)(?:-|$)/)?.[1]||stem;
+ const display=displayName(family);
+ const alias=typeof display==='string'?display:stem;
+ const name=alias.replace('（微調）','');
+ const kind=/^whisper(?:-|$)/i.test(base)?'voice':/^gemma(?:-|$)/i.test(base)?'text':'model';
+ const idVersion=suffix?.[2]||'';
+ return {id,base,name,alias,kind,quantization,idVersion,version:displayVersion(id)||idVersion};
+}
+
+const naturalVersion=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
+function byModelId(a,b){
+ return a.id.localeCompare(b.id,'en',{sensitivity:'base'})||a.id.localeCompare(b.id,'en');
+}
+function newestFirst(a,b){
+ const numbered=/^v?(\d+(?:\.\d+)*)(?:-(alpha|beta|rc)[.-]?(\d*))?$/i;
+ const left=a.version.match(numbered), right=b.version.match(numbered);
+ if(!left||!right){
+  if(left||right)return left?-1:1;
+  return naturalVersion.compare(b.version,a.version)||byModelId(a,b);
+ }
+ const stage=m=>['alpha','beta','rc',''].indexOf((m[2]||'').toLowerCase());
+ return naturalVersion.compare(right[1],left[1])||stage(right)-stage(left)||
+  naturalVersion.compare(right[3]||'0',left[3]||'0')||byModelId(a,b);
+}
+
+function modelCards(groups){
+ const cards=[];
+ for(const group of groups.values()){
+  // Keep unlabeled and ambiguous IDs editable without adding non-version menu items.
+  const count=new Map(), versions=[];
+  for(const {version} of group)count.set(version,(count.get(version)||0)+1);
+  for(const entry of group){
+   if(entry.version&&count.get(entry.version)===1)versions.push(entry);
+   else cards.push([entry]);
+  }
+  if(versions.length)cards.push(versions.sort(newestFirst));
+ }
+ return cards.sort((a,b)=>byModelId(a[0],b[0]));
+}
+
+function tagLine(entry,index){
+ const [project,user]=entry.pairs[index];
+ const row=node('div',''),person=node('span',user||'—');
+ row.className='tag-line tag-row';
+ person.className='tag-person';
+ if(user){
+  const initial=node('span',Array.from(user)[0]);
+  initial.className='initial';
+  initial.setAttribute('aria-hidden','true');
+  initial.style.setProperty('--identity',String(user.codePointAt(0)*137%360));
+  person.prepend(initial);
+ }
+ row.append(node('span',project||'—'),person);
+ const note=modelNotes(entry.id)[index];
+ if(note)row.append(noteButton(entry.id,project,user,note));
+ return row;
+}
+
+function renderModelCard(entries){
+ const card=el('modelCard').content.firstElementChild.cloneNode(true);
+ const {base,kind,name}=entries[0];
+ card.dataset.kind=kind;
+ card.querySelector('.model-symbol').append(el(kind+'Glyph').content.cloneNode(true));
+ // Header illustration is decorative, independent of audio and usage data.
+ if(kind!=='model'){
+  const trace=card.querySelector('.model-trace');
+  for(let i=0;i<10;i++){
+   const curve=document.createElementNS('http://www.w3.org/2000/svg','path');
+   curve.setAttribute('d',kind==='voice'
+    ? 'M0 58 C76 '+(84-6*i)+' 75 '+(-41+10*i)+' 139 '+(36+2*i)+' S204 '+(20+i*6)+' 224 30'
+    : 'M10 73 Q'+(140-i*4)+' '+(64+i*3)+' 154 '+(-3+4*i)+' Q'+(171+2*i)+' '+(45-i*3)+' 214 61');
+   trace.append(curve);
   }
  }
- el('modelCount').textContent='共 '+table.tBodies.length+' 個模型';
- el('noModels').hidden=table.tBodies.length!==0;
+ const title=card.querySelector('.model-title');
+ title.querySelector('h2').textContent=name;
+ const status=card.querySelector('.model-status'), editTags=card.querySelector('.edit-tags');
+ const rows=card.querySelector('.tag-rows');
+ function show(entry){
+  const {id,registered,pairs}=entry;
+  card.setAttribute('aria-label',id);
+  const code=card.querySelector('.model-identity');
+  code.textContent=id;
+  code.hidden=id===name;
+  const badge=title.querySelector('.model-version');
+  badge.hidden=entries.length>1||!entry.version;
+  badge.textContent=badge.hidden?'':'版本 '+entry.version;
+  status.textContent=registered?'已登錄':'尚未部署';
+  status.classList.toggle('is-pending',!registered);
+  editTags.setAttribute('aria-label','編輯標籤 '+id);
+  editTags.onclick=()=>edit('tags',{id});
+  rows.replaceChildren();
+  rows.scrollTop=0;
+  if(!pairs.length){
+   rows.append(node('p','尚未設定專案或使用者'));
+   return;
+  }
+  pairs.forEach((_,index)=>rows.append(tagLine(entry,index)));
+ }
+ const current=entries.find(e=>e.id===selectedTags.get(base))||entries[0];
+ if(entries.length>1){
+  const control=node('label',''), select=node('select','');
+  control.className='model-switch';
+  select.setAttribute('aria-label','切換 '+base+' 的版本');
+  for(const entry of entries){
+   const option=node('option',entry.version);
+   option.value=entry.id;
+   option.defaultSelected=entry===current;
+   select.append(option);
+  }
+  select.onchange=()=>{
+   const entry=entries[select.selectedIndex];
+   selectedTags.set(base,entry.id);
+   show(entry);
+   el('modelCount').textContent=[entry.id,entry.version&&'版本 '+entry.version,status.textContent,
+    entry.pairs.length+' 組標籤'].filter(Boolean).join('，');
+  };
+  control.append(select);
+  title.append(control);
+ }
+ if(current.quantization)title.querySelector('h2').after(node('small',current.quantization));
+ show(current);
+ return card;
 }
-el('modelFilter').onchange=renderModels;
+function renderModels(){
+ if(!registryState)return;
+ const {models,tags}=registryState;
+ const buttons=el('modelFilter').querySelectorAll('button');
+ const filter=el('modelFilter').querySelector('[aria-pressed="true"]').dataset.filter;
+ const query=el('modelSearch').value.trim().toLowerCase();
+ const ids=new Set([...models,...Object.keys(tags),...Object.keys(registryState.display_versions||{})]);
+ const groups=new Map(), counts={all:0,registered:0,pending:0};
+ for(const id of ids){
+  const pairs=Object.hasOwn(tags,id)?tags[id]:[];
+  const entry={...modelEntry(id),registered:models.includes(id),pairs};
+  if(query&&![id,entry.alias,entry.version,entry.quantization,...pairs.flat()].some(s=>s.toLowerCase().includes(query)))continue;
+  const state=entry.registered?'registered':'pending';
+  counts.all++;counts[state]++;
+  if(filter!=='all'&&filter!==state)continue;
+  if(!groups.has(entry.base))groups.set(entry.base,[]);
+  groups.get(entry.base).push(entry);
+ }
+ for(const b of buttons)b.querySelector('span').textContent=counts[b.dataset.filter];
+ const cards=modelCards(groups);
+ el('modelSummary').textContent=cards.length+' 張模型卡 · '+counts[filter]+' 個模型 ID';
+ el('modelCount').textContent=el('modelSummary').textContent;
+ el('modelList').replaceChildren(...cards.map(renderModelCard));
+ el('noModels').hidden=groups.size!==0;
+ el('noModels').querySelector('b').textContent=ids.size?'沒有符合條件的模型':'還沒有模型，請先新增標籤。';
+ el('clearFilter').hidden=!ids.size;
+}
+function setModelFilter(filter){
+ for(const b of el('modelFilter').querySelectorAll('button')){
+  b.setAttribute('aria-pressed',String(b.dataset.filter===filter));
+ }
+ renderModels();
+}
+for(const b of el('modelFilter').querySelectorAll('button'))b.onclick=()=>setModelFilter(b.dataset.filter);
+el('modelSearch').oninput=renderModels;
+el('clearFilter').onclick=()=>{
+ el('modelSearch').value='';
+ setModelFilter('all');
+ el('modelSearch').focus();
+};
 function renderManagement(){
  const {keys}=registryState;
  el('newLabel').disabled=el('newKey').disabled=false;
@@ -107,37 +258,80 @@ function edit(action,entry={}){
  el('editTitle').textContent=title+(entry.name?' · '+entry.name:'');
  el('applyEdit').textContent=['rotate','revoke'].includes(action)?'確認'+title:'儲存';
  const payload={revision:registryState.revision,action,id:entry.id};
+ el('editor').classList.toggle('tag-editor',action==='tags');
  if(action==='tags'){
-  const id=fieldInput(parent,'模型 ID',entry.id);id.readOnly=!!entry.id;
-  id.placeholder='與部署時的 model ID 一致';
+  let id;
+  if(entry.id){
+   const code=node('code',entry.id);
+   code.className='tag-id';
+   parent.append(code);
+  }else{
+   id=fieldInput(parent,'模型 ID');
+   id.placeholder='與部署時的模型 ID 一致';
+  }
+  const version=fieldInput(parent,'版本號（選填）',displayVersion(entry.id),false);
+  version.maxLength=32;
+  version.placeholder='例如 v1.2.0 或 2026.12';
+  version.parentElement.className='version-field';
+  const inferred=entry.id&&modelEntry(entry.id).idVersion;
+  const hint=node('small',inferred?'留白會使用模型 ID 中的 '+inferred+'。只影響管理頁顯示與排序。':
+   '僅供管理頁顯示與排序。Q4、Q8 是量化規格，無須填入。');
+  hint.id='versionHelp';
+  version.setAttribute('aria-describedby',hint.id);
   const rows=node('div','');rows.className='pairs';
-  parent.append(node('p','每列至少填寫一欄。移除所有列並儲存，即可清除標籤。'),rows);
-  function pair(values=['','']){
+  parent.append(hint,rows);
+  function pair(values=['',''],note=''){
    const row=node('div','');row.className='pair';
    const project=fieldInput(row,'專案',values[0],false);
    const user=fieldInput(row,'使用者',values[1],false);
    project.placeholder='專案名稱';user.placeholder='使用者姓名';
    for(const input of [project,user])input.oninput=()=>project.setCustomValidity('');
-   row.append(actionButton('移除',()=>{row.remove();add.disabled=false;add.focus()},'danger'));
+   const remove=actionButton('',()=>{row.remove();add.disabled=false;add.focus()},'remove-tag');
+   remove.title='移除這組標籤';
+   remove.setAttribute('aria-label',remove.title);
+   remove.append(el('removeTagIcon').content.cloneNode(true));
+   row.append(remove);
+   const details=node('details',''),summary=node('summary',''),memo=node('textarea','');
+   details.className='tagMemo';details.setAttribute('name','tag-notes');
+   memo.rows=2;memo.maxLength=300;memo.autocomplete='off';memo.value=note;
+   memo.setAttribute('aria-label','備註');
+   memo.placeholder='例如：用於訪談轉錄，先由專案成員測試。';
+   const hint=node('small','最多 300 字，請勿填入金鑰或個案內容。');
+   const caption=()=>{summary.textContent=details.open?'收合備註':memo.value.trim()?'編輯備註':'新增備註'};
+   details.ontoggle=caption;
+   memo.oninput=caption;caption();
+   details.append(summary,memo,hint);
+   row.append(details);
    rows.append(row);
    add.disabled=rows.children.length>=32;
    return project;
   }
   const add=actionButton('加入一組',()=>pair().focus(),'addPair');
-  const existing=Object.hasOwn(registryState.tags,entry.id)?registryState.tags[entry.id]:null;
-  for(const value of existing||[['','']])pair(value);
+  const existing=entry.id&&Object.hasOwn(registryState.tags,entry.id)?registryState.tags[entry.id]:null;
+  const notes=modelNotes(entry.id);
+  for(const [i,value] of (existing||[['','']]).entries())pair(value,notes[i]);
   parent.append(add);
   editing=()=>{
-   const pairs=Array.from(rows.children,r=>{
-    const [project,user]=r.querySelectorAll('input');
+   const model=entry.id||id.value.trim(), display_version=version.value.trim();
+   if(!entry.id&&(Object.hasOwn(registryState.tags,model)||displayVersion(model))){
+    throw Error('這個 ID 已有資料，請從模型卡片選擇「編輯標籤」。');
+   }
+   const pairs=[], notes=[];
+   for(const row of rows.children){
+    const [project,user]=row.querySelectorAll('input');
+    const note=row.querySelector('textarea').value.trim();
     if(!project.value.trim()&&!user.value.trim()){
+     // The initial empty row on a model without owners is optional for version-only edits.
+     if(!existing&&rows.children.length===1&&!note&&(display_version||displayVersion(entry.id)))continue;
      project.setCustomValidity('請填寫專案或使用者，或移除此列。');
      project.reportValidity();
      throw Error('請檢查空白的標籤列。');
     }
-    return [project.value.trim(),user.value.trim()];
-   });
-   return {...payload,model:id.value.trim(),pairs};
+    pairs.push([project.value.trim(),user.value.trim()]);
+    notes.push(note);
+   }
+   if(!entry.id&&!pairs.length&&!display_version)throw Error('請填寫版本號或新增一組標籤。');
+   return {...payload,model,pairs,notes,display_version};
   };
  }else if(action==='create'||action==='scope'){
   const name=action==='create'?fieldInput(parent,'專案 / 服務名稱'):null;
@@ -166,8 +360,14 @@ el('editing').onsubmit=async e=>{
  e.preventDefault();const save=el('applyEdit');if(save.disabled)return;
  save.disabled=true;el('dismiss').disabled=true;
  try{
-  const res=await management(editing());++requestNo;registryState=res.data;
+  const request=editing();
+  const res=await management(request);++requestNo;registryState=res.data;
+  // Only a deliberate choice in the picker overrides newest-first ordering.
   el('editor').close();renderManagement();notifyAdmin('已儲存。');
+  if(request.action==='tags'){
+   const target=Array.from(el('modelList').children).find(c=>c.getAttribute('aria-label')===request.model);
+   (target?.querySelector('.edit-tags')||el('modelSearch')).focus({preventScroll:true});
+  }
   if(res.token){el('issuedValue').value=res.token;el('copyKey').textContent='複製金鑰';el('issued').showModal()}
  }catch(e){el('saveError').textContent=e.message}
  finally{save.disabled=false;el('dismiss').disabled=false}

@@ -225,3 +225,185 @@ def test_wrong_checkout_cannot_refresh_another_private_project(tmp_path):
     client.check_origin(tmp_path, "example/neuroai")
     with pytest.raises(ValueError):
         client.check_origin(tmp_path, "example/other")
+
+
+def test_auto_refresh_updates_only_metadata_and_reuses_a_matching_comparison(site, monkeypatch):
+    m, data, _ = site
+    data[PRIV]["auto"] = True
+    ref = data[PRIV]["ref"]
+    ref["time"] -= 90000
+    before = copy.deepcopy(data)
+    clock = int(time.time())
+    monkeypatch.setattr(m.time, "time", lambda: clock)
+    calls = []
+
+    def remote(repo, pins, last):
+        calls.append(repo)
+        assert repo == "example/neuroai" and pins["core"] == OLD
+        return NEW, last["comparisons"]
+
+    monkeypatch.setattr(m, "lookup_main", remote, raising=False)
+    assert m.private_ref(data)["time"] == clock
+    clock += 599
+    assert m.private_ref(data)["time"] == clock - 599
+    assert calls == ["example/neuroai"]
+    clock += 1
+    assert m.private_ref(data)["comparisons"]["backend"] == "update"
+    assert calls == ["example/neuroai"] * 2
+    assert before == data
+    data[PRIV]["containers"][0]["revision"] = NEW
+    m.private_ref(data)
+    assert len(calls) == 3
+
+
+def test_failed_auto_check_keeps_last_success_but_never_extends_it(site, monkeypatch):
+    m, data, _ = site
+    original = data[PRIV]["ref"]
+    original["time"] -= 4000
+
+    def offline(*args):
+        raise subprocess.TimeoutExpired("git", 9)
+
+    monkeypatch.setattr(m, "lookup_main", offline, raising=False)
+    assert m.private_ref(data) == original
+    data[PRIV]["auto"] = True
+    latest = m.private_ref(data)
+    assert latest["failed"] is True and latest["time"] == original["time"]
+    assert latest["sha"] == NEW and original["failed"] is False
+    out = m.versions(data, {}, latest)[PRIV]
+    assert out["auto"] and out["failed"] and out["checked"] == original["time"]
+
+
+def test_readonly_key_checks_permissions_and_only_uses_the_selected_repo(site, monkeypatch):
+    m, data, _ = site
+    with pytest.raises(ValueError):
+        m.lookup_main("../other", {}, {})
+    with pytest.raises(OSError):
+        m.lookup_main("example/neuroai", {}, {})
+    key = m.ROOT / "neuroai-readonly"
+    key.write_text("fixture only")
+    if sys.platform == "linux":
+        key.chmod(0o644)
+        with pytest.raises(ValueError):
+            m.lookup_main("example/neuroai", {}, {})
+        key.chmod(0o600)
+    else:
+        pytest.skip("POSIX key owner and mode")
+
+    def probe(cmd, **options):
+        assert cmd[-2:] == ["git@github.com:example/neuroai.git", "refs/heads/main"]
+        ssh = options["env"]["GIT_SSH_COMMAND"]
+        assert "StrictHostKeyChecking=yes" in ssh and "IdentitiesOnly=yes" in ssh
+        assert "IdentityAgent=none" in ssh and "fixture only" not in ssh
+        return NEW + "\trefs/heads/main\n"
+
+    monkeypatch.setattr(m.subprocess, "check_output", probe)
+    assert m.lookup_main("example/neuroai", m.plan(data)["pins"], data[PRIV]["ref"]) == (
+        NEW, data[PRIV]["ref"]["comparisons"])
+
+
+def test_auto_compare_tracks_only_changed_directories_and_never_checks_out_blob_data(site, tmp_path):
+    m, _, _ = site
+    origin, scratch = tmp_path / "testrepo", tmp_path / "scratch"
+    origin.mkdir()
+    scratch.mkdir()
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(origin), "-c", "user.name=Fixture",
+                                        "-c", "user.email=fixture@example.invalid", *args], text=True).strip()
+
+    git("init", "-q", "-b", "main")
+    git("config", "uploadpack.allowFilter", "true")
+    for folder in ["backend", "core", "shared", "frontend", "configs"]:
+        (origin / folder).mkdir()
+        (origin / folder / "test.txt").write_text("example")
+    git("add", ".")
+    git("commit", "-qm", "first")
+    first = git("rev-parse", "HEAD")
+    (origin / "shared/test.txt").write_text("different")
+    git("commit", "-qam", "second")
+    second = git("rev-parse", "HEAD")
+    (origin / "frontend/test.txt").write_text("different")
+    git("commit", "-qam", "third")
+    third = git("rev-parse", "HEAD")
+    changes = m.compare_trees(scratch, origin.as_uri(), third,
+                              dict(backend=first, frontend=second, core=second), None)
+    assert changes == {"backend": "shared", "frontend": "update", "core": "same_files"}
+    types = subprocess.check_output(["git", "-C", str(scratch), "cat-file", "--batch-all-objects",
+                                     "--batch-check=%(objecttype)"], text=True).splitlines()
+    assert "commit" in types and "tree" in types and "blob" not in types
+    with pytest.raises(ValueError):
+        m.compare_trees(scratch, origin.as_uri(), first, dict(core=third), None)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="workstation cron uses fcntl")
+def test_collector_checks_new_head_recovers_and_never_accepts_deployment(site, monkeypatch):
+    m, data, _ = site
+    data[PRIV]['auto'] = True
+    m.save(m.ROOT / 'versions.json', data)
+    before = (m.ROOT / 'versions.json').read_bytes()
+    clock = int(time.time())
+    monkeypatch.setattr(m.time, 'time', lambda: clock)
+    monkeypatch.setattr(m.os, 'umask', lambda mask: None)
+    monkeypatch.setattr(m.sys, 'argv', ['inventory.py'])
+    monkeypatch.setattr(m, 'public_ref', lambda deployed: {})
+    calls = []
+
+    def lookup(repo, pins, last):
+        calls.append(last['sha'])
+        if len(calls) == 2:
+            raise OSError('fixture only')
+        return 'd' * 40, dict(backend='shared', frontend='same_files', core='shared')
+
+    monkeypatch.setattr(m, 'lookup_main', lookup)
+
+    def cycle():
+        m.main()
+        assert (m.ROOT / 'versions.json').read_bytes() == before
+        output = (m.TARGET / 'inventory.json').read_text()
+        assert all(word not in output for word in ('example/', 'against', 'fixture only', 'readonly'))
+        return json.loads(output)['versions'][PRIV]
+
+    first = cycle()
+    assert first['auto'] and first['remote'] == 'd' * 40 and not first['failed']
+    assert first['components']['backend']['deployed'] == OLD
+    assert first['components']['frontend']['comparison'] == 'same_files'
+    clock += 600
+    failed = cycle()
+    assert failed['failed'] and failed['checked'] == first['checked']
+    clock += 60
+    latest = cycle()
+    assert not latest['failed'] and latest['checked'] == clock
+    assert calls == [NEW, 'd' * 40, 'd' * 40]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="workstation host lock uses fcntl")
+def test_switch_auto_only_after_live_probe_without_overwriting_accepted_values(site, monkeypatch):
+    m, data, _ = site
+    monkeypatch.setattr(m.os, 'umask', lambda mask: None)
+    monkeypatch.setattr(m.sys, 'argv', ['inventory.py', '--neuroai-auto', 'on'])
+    path = m.ROOT / 'versions.json'
+    before = path.read_bytes()
+    # Simulate a leftover successful cache and a revoked key. Activation requires a fresh read.
+    seen = []
+
+    def lookup(repo, pins, last):
+        seen.append(repo)
+        if len(seen) == 2:
+            raise OSError('fixture only')
+        return NEW, last['comparisons']
+
+    monkeypatch.setattr(m, 'lookup_main', lookup)
+    m.private_ref({**data, PRIV: {**data[PRIV], 'auto': True}})
+    with pytest.raises(SystemExit, match='not enabled'):
+        m.main()
+    assert path.read_bytes() == before
+    m.main()
+    assert seen == ['example/neuroai'] * 3
+    enabled = m.read(path)
+    assert enabled[PRIV].pop('auto') is True
+    assert enabled == data
+    monkeypatch.setattr(m.sys, 'argv', ['inventory.py', '--neuroai-auto', 'off'])
+    m.main()
+    assert m.read(path) == data
+    assert len(seen) == 3

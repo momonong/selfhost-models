@@ -24,7 +24,7 @@ function versionRows() {
     const valid = Number.isFinite(checked) && checked > 0 && checked <= now+30;
     const stamp = valid ? new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Taipei',year:'numeric',
       month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(checked*1000) : '—';
-    const expired = valid && now-checked > (product ? 86400 : 1200);
+    const expired = valid && now-checked > (product && ref?.auto !== true ? 86400 : 1200);
     let label, detail = '', tone = 'warn';
     if (!data) label = '待核對';
     else if (!fresh) label = '工作站資料過期';
@@ -61,6 +61,11 @@ function shareVersions() {
 }
 function renderVersions(data) {
   versionSnapshot = data;
+  const neuroai = data?.versions?.neuroai;
+  el('versionSchedule').textContent = !neuroai ? '等待工作站回報核對方式。' :
+    neuroai.auto === true ?
+      '工作站每 10 分鐘自動核對 NeuroAI 和 Selfhost 的 GitHub 版本，超過 20 分鐘會標示過期。核對不會自動部署。' :
+      'Selfhost 每 10 分鐘核對 GitHub。NeuroAI 使用維護端最近一次核對的紀錄，超過 24 小時會標示過期。';
   const body = el('versions175');
   body.replaceChildren();
   for (const v of versionRows()) {
