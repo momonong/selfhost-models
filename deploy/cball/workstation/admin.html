@@ -11,10 +11,72 @@
 <div class="muted">內部服務 · NeuroAI 與管理工作台的憑證由主機管理，不可在此查看或撤銷。</div>
 <div id="keyList"></div></section>
 <section id="connect" class="panel manage" hidden>
-<p>從應用程式後端連線。先申請專案 API Key，再核對授權與模型版本。</p>
-<div class="muted"><b>HTTPS API Base</b><code>https://cball.computing.ncku.edu.tw/selfhost/v1</code></div>
-<div id="guides"></div>
+<div class="guide-intro">
+  <p>讓你的專案使用實驗室的文字與語音模型。想先看效果？前往<button type="button" class="guide-link" data-open="lab">模型測試</button>。</p>
+</div>
+<div class="guide-base">
+  <div><span>專案後端的 API 位址</span><code id="projectBase">https://cball.computing.ncku.edu.tw<wbr>/selfhost/v1</code></div>
+  <div class="tools">
+    <button id="copyBase" type="button" class="guide-copy">複製網址</button>
+    <button id="copyQuick" type="button" class="guide-copy primary">複製接入說明給 AI</button>
+  </div>
+</div>
+<div class="guide-grid">
+  <section aria-labelledby="stepsTitle">
+    <div class="guide-heading"><h2 id="stepsTitle">第一次串接</h2>
+      <button type="button" class="guide-link guide-jump" id="toGuides">所有文件 ↓</button>
+    </div>
+    <ol class="guide-steps">
+      <li>
+        <h3>取得專案 API Key</h3>
+        <p>向管理員提供專案名稱、用途和需要的模型。每個服務各用一把金鑰，只存放在後端。</p>
+        <button type="button" class="guide-link" data-open="keys">開啟 API Key 管理 →</button>
+      </li>
+      <li>
+        <h3>查詢這把金鑰能用的模型</h3>
+        <p>從後端呼叫 <code>GET /models</code>。找到需要的功能，確認 <code>ready</code> 為 <code>true</code>，再記下模型 ID、版本和執行環境。</p>
+        <details class="guide-code">
+          <summary>用 Python 查詢模型清單</summary>
+          <p>先安裝 requests，將 <code>CBALL_API_KEY_FILE</code> 設為後端金鑰檔的路徑。範例只讀取清單，不會執行推論。</p>
+          <pre id="catalogCode" tabindex="0" aria-label="查詢模型清單的 Python 程式"></pre>
+          <button type="button" class="guide-copy" id="copyCode">複製程式碼</button>
+        </details>
+      </li>
+      <li>
+        <h3>選一個任務，試送第一筆請求</h3>
+        <div id="guideTasks" role="group" aria-label="選擇 API 使用範例"></div>
+        <div id="guideExample" aria-live="polite" aria-atomic="true">
+          <div class="guide-route"><strong>POST</strong><code id="taskRoute"></code></div>
+          <dl><dt>範例模型</dt><dd><code id="taskModel"></code></dd>
+          <dt>送出</dt><dd id="taskInput"></dd>
+          <dt>收到</dt><dd id="taskOutput"></dd></dl>
+        </div>
+        <button type="button" id="readModel" class="guide-link">查看完整 Python 範例 →</button>
+      </li>
+    </ol>
+  </section>
+  <div class="guide-side">
+    <section aria-labelledby="guideTitle">
+      <h2 id="guideTitle" tabindex="-1">給 AI 開發工具的文件</h2>
+      <p>複製後可直接貼到 AI 對話中，請勿附上金鑰。</p>
+      <div id="guides"></div>
+    </section>
+    <section class="guide-help" aria-labelledby="helpTitle">
+      <h2 id="helpTitle">串接遇到問題？</h2>
+      <details><summary>登入工作台後，為什麼 API 還是回 401？</summary>
+        <p>網頁登入只供操作工作台。請從後端帶上專案的 <code>Authorization: Bearer &lt;API Key&gt;</code>，並確認金鑰沒有被撤銷或替換。</p></details>
+      <details><summary>找不到模型，或收到 403、409</summary>
+        <p>用專案金鑰重查清單。403 請管理員確認授權，模型標籤只記錄歸屬。409 請比對 <code>model_version</code> 與 <code>runtime_id</code>，驗收新版後再更新設定。</p></details>
+      <details><summary>錄音上傳失敗，收到 413、422</summary>
+        <p>413 請檢查檔案大小與時長。422 請核對 WAV 格式、角色和時間範圍。整段轉錄的分段時間從上傳檔案的第 0 秒起算，單段重辨識則使用原始錄音的秒數。</p></details>
+      <details><summary>模型忙碌或連線逾時，可以重送嗎？</summary>
+        <p>429 或 503 且 <code>error.dispatched</code> 明確為 <code>false</code> 時，稍後重查模型狀態。逾時、斷線或無法確認是否已送出時，保留原工作並請維護者確認，避免重複推論。</p></details>
+    </section>
+  </div>
+</div>
 </section>
+<div id="guideFeedback" class="guide-feedback" role="status" aria-atomic="true"></div>
+<template id="guideCopyIcon"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M15 5v-1a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h1"/><rect x="9" y="8" width="12" height="14" rx="2"/></svg></template>
 <dialog id="editor" class="manage" aria-labelledby="editTitle">
 <form id="editing">
 <div class="dialog-heading"><h2 id="editTitle"></h2><button type="button" id="dismiss" class="dialog-close" aria-label="關閉"></button></div>

@@ -21,13 +21,18 @@ change('<header>', '<section class="panel" id="conn">', (here/'overview.html').r
 change('<section class="panel" id="conn">', '<div class="workspace">', '')
 html = html.replace('<dialog id="docDialog"', '</div><dialog id="docDialog"')
 change('</main><script>', "'use strict';", '</main><script>\n')
-change('const defaultBase=', 'let models=', "const defaultBase=location.origin+'/selfhost/v1';\n")
+change('const defaultBase=', 'let models=', "const defaultBase=el('projectBase').textContent;\n")
 change('function connVisible(', "if(typeof body==='string')", """function baseURL(){return defaultBase}
 async function call(route,body){
  const base='/selfhost/studio',headers={'X-Cball-Studio':'1'};
  """)
 change("el('base').oninput=", 'reset();const seq=', 'async function loadModels(){')
-change('此工作台使用 ChatGPT', '", \'本次 API base', '管理員登入只供網頁測試，其他系統須申請各自的 Bearer 憑證。')
+# Reuse the shared, version-checked Python client. The workstation uses the
+# project registry, not the laptop gateway's credentials or startup commands.
+change('向 CBALL 維護者提供', '", \'本次 API base',
+       '提供專案名稱、用途、聯絡人、需要的模型和預估使用量。管理員在「API Key 管理」建立專案金鑰。'
+       '只供後端使用，請勿貼到 AI、前端或 Git。工作台登入只供網頁操作。')
+change('function addDoc()', 'function showDocument(', '')
 html = (html.replace("credentials:'omit'", "credentials:'same-origin'")
         .replace("✓ 已複製", "已複製")
         .replace("connVisible(!models.length)", "")
@@ -36,7 +41,8 @@ html = (html.replace("credentials:'omit'", "credentials:'same-origin'")
         .replace("'gemma-3-12b-it-q4':", "'gemma-3-12b-it':'Gemma 3 12B','gemma-3-12b-it-q4':")
         .replace('</script></body>', (here/'overview.js').read_text(encoding='utf-8') + '\n</script></body>'))
 html = html.replace('<div id="lab">', (here/'admin.html').read_text(encoding='utf-8')+'<div id="lab">')
-html = html.replace('</script></body>', (here/'admin.js').read_text(encoding='utf-8')+'\n</script></body>')
+for script in ('admin.js', 'guides.js'):
+    html = html.replace('</script></body>', (here/script).read_text(encoding='utf-8')+'\n</script></body>')
 html = html.replace('</head>', '<style>\n'+(here/'workstation.css').read_text(encoding='utf-8')+'</style></head>')
 assert all(t not in html for t in ("el('token')","field('token')","el('login')","el('base')","connVisible(","ngrok"))
 # Only non-secret display values. Restrict substitutions to plain slugs or

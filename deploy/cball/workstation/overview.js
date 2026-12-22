@@ -10,7 +10,7 @@ function tab(id){
  for(const item of document.querySelectorAll('[data-for]'))item.hidden=item.dataset.for!==id;
  el('notice').textContent='';
  window.scrollTo(0,0);
- if(id==='station')inventory();
+ if(id==='station'||id==='connect')inventory();
  if(['keys','labels'].includes(id))loadManagement();
 }
 for(const b of el('toolnav').querySelectorAll('button'))b.onclick=()=>tab(b.dataset.page);

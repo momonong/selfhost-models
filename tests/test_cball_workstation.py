@@ -57,7 +57,7 @@ def test_per_project_keys_and_labels(registry):
 
 def test_workstation_build_with_only_tracked_files(tmp_path):
     for name in ("build.py", "site.example.json", "admin.js", "admin.html", "overview.js",
-                 "overview.html", "workstation.css"):
+                 "overview.html", "workstation.css", "guides.js"):
         shutil.copyfile(STATION / name, tmp_path / name)
     cmd = [sys.executable, "-B", "build.py", str(ROOT / "selfhost_models/cball_ui.html")]
     subprocess.run(cmd, cwd=tmp_path, check=True)
@@ -67,6 +67,13 @@ def test_workstation_build_with_only_tracked_files(tmp_path):
     assert "/selfhost/management" in page and "/selfhost/studio" in page
     assert "模型 ID" in page and "專案" in page and "使用者" in page
     assert "已停用，保留回復" in page
+    assert 'id="projectBase">https://cball.computing.ncku.edu.tw/selfhost/v1</code>' in page.replace("<wbr>", "")
+    assert "const defaultBase=el('projectBase').textContent" in page
+    assert page.count("function addDoc()") == 1
+    assert "python client.py transcribe" in page and "CBALL_API_KEY_FILE" in page
+    assert "5090 的 API base" not in page and "lab-whisper" not in page
+    assert "模型標籤" in page and "標籤只記錄歸屬" in page
+    assert "enableGuideCopy(el('copyOps')" in page and "複製給 AI" in page
     site = json.loads((tmp_path / "site.example.json").read_text(encoding="utf-8"))
     site["host"] = "test-workstation"
     override = tmp_path / "site.local.json"
