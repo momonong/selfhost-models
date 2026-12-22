@@ -314,7 +314,7 @@ function edit(action,entry={}){
   editing=()=>{
    const model=entry.id||id.value.trim(), display_version=version.value.trim();
    if(!entry.id&&(Object.hasOwn(registryState.tags,model)||displayVersion(model))){
-    throw Error('這個 ID 已有資料，請從模型卡片選擇「編輯標籤」。');
+    throw Error('這個 ID 已有資料，請按模型卡片右上角的「編輯」。');
    }
    const pairs=[], notes=[];
    for(const row of rows.children){

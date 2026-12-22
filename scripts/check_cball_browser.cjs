@@ -301,7 +301,15 @@ async function check(browser) {
   const table=page.locator('#modelList'), viewer=page.locator('#noteViewer');
   const notes=table.locator('.readNote');
   const edit=page.getByRole('button',{name:'編輯標籤 '+voice.id,exact:true});
+  const matchesCard=button=>{
+    const card=button.closest('.model-card');
+    const accent=getComputedStyle(card.querySelector('.model-trace')).color;
+    return getComputedStyle(button.querySelector('span')).color===accent
+      && getComputedStyle(button.querySelector('svg path')).stroke===accent;
+  };
   assert.equal(await notes.count(),0);
+  await edit.hover();
+  assert.ok(await edit.evaluate(matchesCard),'edit label and pencil keep the model color on hover');
   await edit.click();
   const editor=page.locator('#editor');
   const memo=editor.locator('textarea').first();
@@ -465,11 +473,30 @@ async function check(browser) {
       return rect.width>=44 && rect.height>=44;
     })),'control size '+width);
     assert.ok(await cards.evaluateAll(nodes=>nodes.every(el=>el.scrollWidth<=el.clientWidth)),'card overflow '+width);
+    assert.ok(await cards.evaluateAll(nodes=>nodes.every(card=>{
+      const edit=card.querySelector('.model-banner .edit-tags');
+      if(!edit?.querySelector('svg') || edit.innerText.trim()!=='編輯' || card.querySelector('.tag-head button'))return false;
+      const button=edit.getBoundingClientRect(), label=edit.querySelector('span').getBoundingClientRect();
+      const status=card.querySelector('.model-status').getBoundingClientRect();
+      const banner=card.querySelector('.model-banner').getBoundingClientRect();
+      return label.width>1 && label.height>1 && button.bottom<=status.top && status.bottom<=banner.bottom
+        && Math.abs(button.right-status.right)<=6 && banner.right-button.right<=24 && button.top-banner.top<=20;
+    })),'edit and status placement '+width);
+    if(width===1440||width===320){
+      for(const button of await table.locator('.edit-tags').all()){
+        assert.ok(await button.evaluate(matchesCard),'edit label and pencil use the model color '+width);
+      }
+    }
     const fitsLargeText=await page.locator('#labels').evaluate(section=>{
       const root=document.documentElement, original=root.style.fontSize;
       try{
         root.style.fontSize='200%';
-        return [section,...section.querySelectorAll('#modelFilter, .model-card, .tag-line')]
+        const separated=[...section.querySelectorAll('.model-banner')].every(banner=>{
+          const actions=banner.querySelector('.model-actions').getBoundingClientRect();
+          const title=banner.querySelector('.model-title');
+          return [title,...title.querySelectorAll('h2,select,small')].every(el=>el.getBoundingClientRect().right<=actions.left);
+        });
+        return separated && [section,...section.querySelectorAll('#modelFilter, .model-card, .model-banner, .tag-line')]
           .every(el=>el.scrollWidth<=el.clientWidth+1);
       }finally{root.style.fontSize=original}
     });
