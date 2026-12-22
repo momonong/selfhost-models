@@ -78,7 +78,7 @@ def check_browser():
     with tempfile.TemporaryDirectory(prefix="cball-browser-") as test:
         folder = Path(test)
         for name in ("build.py", "site.example.json", "admin.html", "admin.js", "overview.html",
-                     "overview.js", "guides.js", "workstation.css", "health.js", "check.wav"):
+                     "overview.js", "guides.js", "workstation.css", "health.js", "versions.js", "check.wav"):
             shutil.copyfile(STATION / name, folder / name)
         subprocess.run([sys.executable, "-B", folder / "build.py", ROOT / "selfhost_models/cball_ui.html"],
                        cwd=folder, check=True, timeout=15)

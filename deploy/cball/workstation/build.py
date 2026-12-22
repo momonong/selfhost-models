@@ -50,7 +50,7 @@ change("const p=node('p',e.message);p.className='error';el('result').replaceChil
        "}finally{busy=false;", "showFailure(e)")
 change("if(seq===connectionSeq)setStatus(err.message,true)", "};\nfunction choose()",
        "if(seq===connectionSeq){setStatus('模型目錄讀取失敗',true);showFailure(err)}}")
-for script in ('admin.js', 'guides.js', 'health.js'):
+for script in ('admin.js', 'versions.js', 'guides.js', 'health.js'):
     html = html.replace('</script></body>', (here/script).read_text(encoding='utf-8')+'\n</script></body>')
 html = html.replace('</head>', '<style>\n'+(here/'workstation.css').read_text(encoding='utf-8')+'</style></head>')
 assert all(t not in html for t in ("el('token')","field('token')","el('login')","el('base')","connVisible(","ngrok"))

@@ -6,7 +6,8 @@ const architecture=()=>[
  '/selfhost/ → 管理工作台。/selfhost/v1 → 專案 Bearer API。NeuroAI 透過 Docker 私網呼叫 Selfhost 的 All19，提供轉錄與單段建議。Gemma 已接入，自動文字校稿維持關閉。舊版 Whisper 與 Gemma 已停用，僅保留回復用途。請以 GET /models 核對能力、版本和 ready。',
  '/lexilight/ → LexiLight。/ad_system/ → AD System。AD Experiment、AD Village 與 AI Dialogue 各自部署。請向維護者核對各服務現況。這份說明不授權新增部署、讀取私有資料或重啟。',
  '## Repo 與目錄',
- 'github.com/momonong/selfhost-models · cball · deploy/cball/workstation。github.com/@@neuroai_repo@@ · main。請由維護者確認目前部署版本。',
+ 'github.com/momonong/selfhost-models · cball · deploy/cball/workstation。github.com/@@neuroai_repo@@ · main。',
+ shareVersions(),
  '/data/infrastructure/ 放置 nginx、selfhost、NeuroAI 部署設定與版本快照。/data/services/ 按 neuroai、lexilight、selfhost 區分狀態。/data/models/ 為唯讀模型權重。/data/cache/ 為快取。/data/backup-staging/ 含受限備份與仍在使用的部署檔，請勿清理。請勿分享實際設定檔、金鑰或個案。'
 ].join('\n');
 

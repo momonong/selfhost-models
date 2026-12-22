@@ -54,6 +54,7 @@ async function inventory(){
  if(r.status===401){location.replace('/selfhost/');return}
  if(!r.ok)throw Error();
  const d=await r.json(),old=Date.now()/1000-d.time>150;
+ renderVersions(d);
  el('updated').textContent=(old?'資料已過期 · ':'每分鐘更新 · ')+new Date(d.time*1000).toLocaleString('zh-TW');
  el('updated').className=old?'warn':'';
  el('gpu').textContent=d.gpu?d.gpu.join(' / ')+' MiB':'暫時無法讀取';
@@ -69,7 +70,7 @@ async function inventory(){
  const standby=['cball-live-175/whisper','cball-live-175/llm-server'].includes(k)&&status==='exited';
  row('images',k.split('/')[1],k.split('/')[0],image,standby?'已停用，保留回復':status,standby?'':(['running','healthy'].includes(status)?'ok':'warn'));
  }
- }catch{el('updated').textContent='狀態讀取失敗，請重新整理。'}
+ }catch{renderVersions(null);el('updated').textContent='狀態讀取失敗，請重新整理。'}
 }
 el('reloadOps').onclick=inventory;
 setInterval(()=>{if(!document.hidden&&!el('station').hidden)inventory()},60000);

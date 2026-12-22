@@ -301,3 +301,33 @@ dialog.manage h2{font-size:1.2rem}
  #toolnav .nav-full{display:none}
  #toolnav button::after {content:attr(data-short);font-size:.8125rem;line-height:1.35}
 }
+
+/* Desktop uses the full station width. Mobile splits the same width into two equal columns and a 12px gap. */
+#station .versions175{width:100%;border-collapse:collapse;display:table;table-layout:auto;font-size:.9375rem;background:none}
+#station .versions175 :is(th,td){text-align:left;vertical-align:middle;padding:13px 12px 13px 0;line-height:1.45;border:0;border-bottom:1px solid var(--line);background:none;white-space:normal}
+#station .versions175 thead th{font-size:.875rem;color:var(--muted);font-weight:500;padding-block:6px 10px}
+#station .versions175 .stamp175,#station .versions175 th:last-child{text-align:right;font-variant-numeric:tabular-nums;padding-right:0;font-size:.875rem;color:var(--muted)}
+#station .versions175 a,#station .branch175{font:500 .9375rem/1.45 var(--mono)}
+#station .versions175 a{color:inherit;text-decoration:underline;text-decoration-color:#92a79f;text-underline-offset:4px}
+#station .versions175 a:hover{color:var(--green);text-decoration-color:currentColor}
+#station .versions175 b{font-weight:600}
+#station .versions175 small,#station .versions175 b+a{display:block;font:400 .8125rem/1.45 system-ui;margin-top:3px}
+#station .versions175 .available,#station .versions175 b+a{color:var(--green)}
+#station .versions175 .ok{color:var(--muted);font-weight:400}
+#station .version-note,#station .version-help p{color:var(--muted);font-size:.875rem;margin:12px 0}
+#station .version-help summary{font-size:.875rem;margin:8px 0}
+@media(max-width:940px) and (min-width:721px){
+ #station .versions175 :is(th,td){font-size:.875rem;padding-right:6px}
+ #station .versions175 :is(th,td):last-child{width:108px}
+}
+@media(max-width:720px){
+ #station .versions175,#station .versions175 tbody{display:block}
+ #station .versions175 thead{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+ #station .versions175 tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;border-top:1px solid var(--line);padding:14px 0}
+ #station .versions175 :is(th,td){display:block;min-width:0;overflow-wrap:anywhere;border:0;padding:0;font-size:.875rem}
+ #station .versions175 th[scope]{grid-area:1 / 1 / 2 / -1;font-size:1rem;padding-right:5ch}
+ #station .versions175 .branch175{grid-area:1 / 2;justify-self:end;color:var(--muted)}
+ #station .versions175 td:not(.branch175):before{display:block;content:attr(data-label);font:400 .8125rem/1.5 system-ui;color:var(--muted)}
+ #station .versions175 .stamp175{text-align:left;color:inherit}
+ #station .versions175 a{display:inline-flex;min-height:44px;align-items:center}
+}

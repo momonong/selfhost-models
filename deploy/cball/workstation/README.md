@@ -53,7 +53,53 @@
 
 portal 是唯一可寫入 `/registry` 的服務，gateway 唯讀掛載。登錄檔保留專案金鑰摘要、權限及歸屬，須限制存取。重建畫面時從 repo 根目錄執行 `python -B deploy/cball/workstation/build.py selfhost_models/cball_ui.html`。變更須另行部署才會生效。
 
-管理員帳號與 NeuroAI 帳號獨立。NeuroAI 10509b9 的 Backend 和 Core 經專屬 caller 連至 `http://cball-gateway:8000/selfhost/v1`。轉錄與單段建議使用 All19，Gemma 自動文字校稿保持停用。舊版 Whisper 與 Gemma 保留供回復，預設不啟動。Gemma 工作台使用 16 層 GPU 和 6 個 CPU 執行緒以預留正式轉錄資源。未做兩站同時滿載測試。一般 Whisper 暫未登錄。
+管理員帳號與 NeuroAI 帳號獨立。NeuroAI 的 Backend 和 Core 經專屬 caller 連至 `http://cball-gateway:8000/selfhost/v1`。轉錄與單段建議使用 All19，Gemma 自動文字校稿保持停用。舊版 Whisper 與 Gemma 保留供回復，預設不啟動。Gemma 工作台使用 16 層 GPU 和 6 個 CPU 執行緒以預留正式轉錄資源。未做兩站同時滿載測試。一般 Whisper 暫未登錄。
+
+## 工作站版本核對
+
+登入工作台，在「工作站架構 → 部署版本」分別查看 NeuroAI Backend、Frontend、Core 和 Selfhost。點提交編號開啟 GitHub。在「複製架構給 AI」和「接入 175 → 工作站架構」取得同一份核對結果。分享版只帶驗證過格式的版本號、時間和固定狀態，未驗收的映像標記會另外註明。
+
+| 核對結果 | 如何處理 |
+| --- | --- |
+| 核對一致 | 容器和驗收紀錄相符，最近核對的 GitHub 版本也相同。 |
+| 相關檔案一致 | 分支往前推進，這個服務的比對目錄沒有變更。 |
+| 有新版可更新 | 已確認分支往前推進。NeuroAI 另確認比對目錄有異動。點「查看差異」檢閱整個提交範圍，若只改到 `shared/` 會額外提示。這個狀態不會觸發部署。 |
+| 部署內容異動 | 映像 ID、NeuroAI 映像版本標記或受管的程式掛載與驗收紀錄不符。查明來源並驗收，避免直接將未知變更登記為正常。 |
+| 版本紀錄過期 | GitHub 最近核對時間已超過期限。先刷新紀錄，服務本身可以仍然正常。 |
+| 工作站資料過期、服務未就緒、待核對 | 依序核對主機排程、容器狀態、GitHub 可達性與本機 Git 歷史。資料不足或分支分岔時不推斷有新版。 |
+
+主機每分鐘核對容器和掛載。工作站資料超過 150 秒視為過期。「更新狀態」會重讀盤點。Selfhost 公開分支每 10 分鐘核對，超過 20 分鐘標記過期。只有在提交不同時才查詢公開 GitHub 比較結果。NeuroAI 私有分支由已有權限的維護端核對，有效期 24 小時。Backend 比對 `backend/`、`core/`、`shared/`，Frontend 比對 `frontend/`，Core 比對 `core/`、`shared/`、`configs/`。目錄比較是更新提示，無法判斷每個呼叫路徑的相容性。
+
+### 更新 GitHub 紀錄
+
+在持有既有 GitHub、SSH 權限的維護端，從 Selfhost repo 根目錄執行。下例適用 Git Bash，將 `NEUROAI` 指向包含相應 Git 歷史的 NeuroAI checkout。SSH 預設使用已核對指紋的 `cball-175`，如需指定其他已核對的目標可在子命令前加 `--target`。維護端核對本機 origin 與站點登記的 GitHub 專案，刷新時只送出所需的版本、時間和比較結果。GitHub 私有庫憑證留在本機。
+
+```bash
+NEUROAI=../neuroai
+uv run --locked python scripts/cball_versions.py --neuroai "$NEUROAI" refresh
+```
+
+這取代舊站點的 `Refresh-NeuroAI.cmd`。只刷新分支資訊，不切換 checkout、不重啟容器、不變更驗收基準。缺少提交物件時，先在維護端依一般流程同步 Git 歷史再刷新。
+
+### 部署完成後自動登記
+
+將部署流程最後的驗收命令交給 `release` 執行。部署和驗收若在同一支腳本，也可直接傳入該腳本。使用本次預期的 Docker **映像 ID**（`sha256:` 加 64 位小寫十六進位，取自已驗證的建置產物），逐項指定要登記的服務。映像的 `org.opencontainers.image.revision` 必須是當時私有 `main` 的完整提交。只更新工作台時，指定以當前 `cball` 建置且和容器逐位元組相同的網頁。主機盤點程式必須與該提交的原始檔逐位元組相同。範例中的變數由各部署流程提供，驗收程式必須在服務失敗時回傳非零值。
+
+```bash
+# Backend 和 Frontend 的版本一起驗收，Core 保留原紀錄
+uv run --locked python scripts/cball_versions.py --neuroai "$NEUROAI" release   --backend "$BACKEND_IMAGE_ID" --frontend "$FRONTEND_IMAGE_ID" -- python "$NEUROAI_ACCEPTANCE"
+
+# 只有 Selfhost 工作台換版
+uv run --locked python scripts/cball_versions.py --neuroai "$NEUROAI" release   --workspace "$DEPLOYED_HTML" -- python "$WORKSTATION_ACCEPTANCE"
+```
+
+可合併旗標，也可單獨傳入 `--core "$CORE_IMAGE_ID"`。驗收命令成功後，工具重新查詢 GitHub。主機在同一把鎖內檢查計畫是否已變更、受影響的容器是否就緒，以及預期映像、版本標記和唯讀掛載檔案摘要。驗收失敗、基準已被他人修改或實際部署不符時，舊紀錄保留。正常盤點不會自行採認未知變更。工具不負責復原應用，部署腳本仍須保留上一版產物並處理回復。若回覆中斷，先重讀管理頁和部署紀錄確認結果。
+
+### 主機端維護
+
+- 主機執行 `/data/infrastructure/selfhost/inventory.py`，版本基準在同層的 `versions/versions.json`。工作台只唯讀掛載 `/data/services/selfhost/status/` 中的盤點結果，不提供 Docker socket 或寫入版本的網頁 API。
+- 初次導入需從已驗收的發布資料建立基準。保留原有的 Selfhost 六個容器、映像 ID 與唯讀掛載檔案摘要。NeuroAI 在 `neuroai.repo` 指定與站點設定相符的 GitHub owner/repo，`containers` 分別記錄三個容器的 `name`、`image`、`revision`、`files`，`ref` 存放私有分支最近一次核對。基準與 `monitor.lock`、`public.json` 僅供主機維護者使用，請勿提交到 Git。
+- `--workspace` 只採認工作台頁面和該次 Selfhost 提交。其他 Selfhost 容器或掛載若要更換，需在其部署流程另行核對建置清單，保留可回復基準。切勿用即時盤點覆蓋整份基準。回復時成對還原盤點程式、版本紀錄和原先網頁，再核對下一次排程。
 
 ## 健康檢查與問題回報
 
@@ -65,7 +111,7 @@ portal 是唯一可寫入 `/registry` 的服務，gateway 唯讀掛載。登錄�
 
 `check.wav` 是由本機語音合成產生的固定測試句「大家好，今天天氣很好，我們來做語音測試。」建置時會核對檔案摘要並嵌入工作台。請勿以個案音檔取代。更換核准模型時，同步核對 `health.js` 的版本、runtime 與測試預期。`private.conf` 的工作台路徑回傳 `X-Cball-Auth-Status` 及 `X-Cball-Request-Id`。編號只供對照這次回應，不另保存請求內容。
 
-部署時先驗證兩個檔案的掛載來源，保留舊版設定和網頁，再更新代理、驗證 `nginx -t` 並平滑重載，最後更新工作台。確認容器所見檔案摘要，重新整理頁面後執行兩種檢查。「工作站架構」的程式版本核對和 NeuroAI 狀態仍需另看。
+部署時先驗證兩個檔案的掛載來源，保留舊版設定和網頁，再更新代理、驗證 `nginx -t` 並平滑重載，最後更新工作台。確認容器所見檔案摘要，重新整理頁面後執行兩種檢查。部署後依[工作站版本核對](#工作站版本核對)登記這次通過驗收的項目。
 
 ## 更新前測試
 

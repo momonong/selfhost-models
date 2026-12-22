@@ -37,13 +37,23 @@
 <section id="station" class="panel" hidden>
 <p>分享版包括服務、Repo、目錄與網路拓樸，省略內網 IP、成員、金鑰與個案。</p>
 <p id="updated" role="status">讀取中…</p>
+<h2 id="revHeading">部署版本</h2>
+<table class="versions175" aria-labelledby="revHeading">
+<thead><tr><th scope="col">服務</th><th scope="col">分支</th><th scope="col">部署版本</th><th scope="col">GitHub 版本</th><th scope="col">核對結果</th><th scope="col">GitHub 核對時間（台灣）</th></tr></thead>
+<tbody id="versions175"></tbody></table>
+<p class="version-note">每分鐘核對容器和程式掛載。Selfhost 每 10 分鐘查詢 GitHub。NeuroAI 使用維護端最近一次核對的紀錄，超過 24 小時會標示過期。</p>
+<details class="version-help"><summary>如何判讀版本差異</summary>
+<p><b>有新版可更新</b>　GitHub 有較新的提交。NeuroAI 只比對該服務與共用的程式目錄。可先查看差異，確認是否需要部署。</p>
+<p><b>部署內容異動</b>　映像、版本標記或掛載與上次驗收不符。先核對實際部署，驗收通過後再登記。</p>
+<p><b>版本紀錄過期</b>　請維護者更新 GitHub 紀錄。上方「更新狀態」只重讀工作站最新盤點。</p>
+</details>
 <div class="metric"><div><small>GPU 記憶體 · 使用 / 總量</small><strong id="gpu">—</strong></div><div><small>SSD /data · 使用 / 總量</small><strong id="disk">—</strong></div></div>
 <h2>服務與部署位置</h2><p>工作站 175 搭載 RTX 5090。外部 TCP 80、443 由路由器轉至 @@host@@ 的 Nginx。下方數字為運行中容器數與總數。</p>
 <div id="groups"></div>
 <details><summary>容器狀態與映像 ID</summary><div id="images"></div></details>
-<h2>程式碼與部署版本</h2>
-<article><div><b>模型平台</b><small>cball · d44783f</small></div><div><a href="https://github.com/momonong/selfhost-models/tree/d44783f48fd64730062804eb176f512f30e6ffe4" target="_blank" rel="noopener">momonong/selfhost-models</a><code>/data/infrastructure/models-d44783f</code>模型引擎快照。本站管理介面是額外部署的 workstation 版本。<code>/data/infrastructure/selfhost</code></div></article>
-<article><div><b>NeuroAI</b><small>10509b9 · 正式串接</small></div><div><a href="https://github.com/@@neuroai_repo@@/tree/10509b9" target="_blank" rel="noopener">@@neuroai_repo@@</a><code>/data/infrastructure/neuroai-10509b9</code>NeuroAI 保管個案與稿件，並執行說話者分離。轉錄與單段重辨識透過 Docker 私網使用 Selfhost 的 All19。Gemma 已接入，自動文字校稿維持關閉。</div></article>
+<h2>程式庫與部署目錄</h2>
+<article><div><b>模型平台</b><small>cball</small></div><div><a href="https://github.com/momonong/selfhost-models/tree/cball" target="_blank" rel="noopener">momonong/selfhost-models</a>模型 API、推論服務、管理工作台及主機版本監控。<code>/data/infrastructure/selfhost</code></div></article>
+<article><div><b>NeuroAI</b><small>main</small></div><div><a href="https://github.com/@@neuroai_repo@@/tree/main" target="_blank" rel="noopener">@@neuroai_repo@@</a><code>/data/infrastructure/standby-20261215/live.json</code>NeuroAI 保管個案與稿件，並執行說話者分離。轉錄與單段重辨識透過 Docker 私網使用 Selfhost 的 All19。Gemma 已接入，自動文字校稿維持關閉。</div></article>
 <article><div><b>AD System</b></div><div><a href="https://github.com/@@ad_repo@@" target="_blank" rel="noopener">@@ad_repo@@</a><code>@@ad_path@@</code></div></article>
 <article><div><b>LexiLight</b></div><div>部署映像 momonong/lexilight。原始碼儲存庫尚未核實。</div></article>
 <h2>資料與維運目錄</h2><div id="dirs"></div>

@@ -54,7 +54,14 @@ async function check(browser) {
     if (p === '/selfhost/inventory') return send({
       time:Date.now()/1000 - (mode==='old' ? 500 : 0), projects:{'cball-selfhost':[6,6]},
       images:Object.fromEntries(['asr','llm','llama','cball-gateway','portal','proxy'].map(k=>['cball-selfhost/'+k,['sample','running']])),
-      versions:{'selfhost-models':{state:'verified',deployed:'a'.repeat(40),remote:'a'.repeat(40),checked:Date.now()/1000,failed:false}},
+      versions:{'neuroai':{
+        checked:Math.floor(Date.now()/1000)-(mode==='stale-ref' ? 90000 : 0), failed:false,remote:'b'.repeat(40),
+        components:{
+          backend:{state:'verified',deployed:'b'.repeat(40)},
+          frontend:{state:'changed',expected:'a'.repeat(40),observed:'PRIVATE_MARKER'},
+          core:{state:'verified',deployed:'c'.repeat(40),comparison:'shared'}
+        }},
+        'selfhost-models':{state:'verified',deployed:'a'.repeat(40),remote:'a'.repeat(40),checked:Date.now()/1000,failed:false}},
       disk:[400,3666],gpu:[18000,32607]
     });
     if (p === '/selfhost/studio/models') return send({
@@ -184,6 +191,51 @@ async function check(browser) {
       await page.screenshot({path:path.join(process.env.CBALL_SCREENSHOTS,'health-'+width+'.png'),fullPage:true});
     }
   }
+  await click('tabOps');
+  await wait('#versions175','有新版可更新');
+  const neuroRepo = process.env.CBALL_TEST_NEUROAI_REPO || 'example/neuroai';
+  const version = key=>page.locator('#versions175 tr[data-service="'+key+'"]');
+  assert.equal(await page.locator('#versions175 tr').count(),4);
+  assert.match(await version('backend').innerText(),/一致/);
+  assert.match(await version('frontend').innerText(),/部署內容異動/);
+  assert.match(await version('core').innerText(),/有新版可更新/);
+  assert.match(await version('core').innerText(),/僅共用程式/);
+  assert.equal(await version('core').locator('a').last().getAttribute('href'),
+               'https://github.com/'+neuroRepo+'/compare/'+'c'.repeat(40)+'...'+'b'.repeat(40));
+  assert.equal(await version('backend').locator('a').first().getAttribute('href'),
+               'https://github.com/'+neuroRepo+'/commit/'+'b'.repeat(40));
+  assert.equal(await page.evaluate(()=>window.writes.length),2);
+  await click('copyOps');
+  assert.match(await copied(),/NeuroAI Core.*有新版可更新/);
+  assert.doesNotMatch(await copied(),/PRIVATE_MARKER|Bearer\s+(?!API。)|cookie|192\.168\./i);
+  for(const width of [1440,768,390,320]) {
+    await page.setViewportSize({width,height:900});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'versions overflow '+width);
+    if(process.env.CBALL_SCREENSHOTS) {
+      await page.locator('#versions175').screenshot({path:path.join(process.env.CBALL_SCREENSHOTS,'versions-'+width+'.png')});
+    }
+  }
+  if(process.env.CBALL_SCREENSHOTS) {
+    const html=await page.evaluate(()=>{
+      const doc=document.documentElement.cloneNode(true);
+      doc.querySelectorAll('script').forEach(s=>s.remove());
+      doc.querySelector('#copyOps').textContent='複製架構給 AI';
+      return '<!doctype html>'+doc.outerHTML;
+    });
+    fs.writeFileSync(path.join(process.env.CBALL_SCREENSHOTS,'station.html'),html);
+  }
+  mode='stale-ref';
+  await click('reloadOps');
+  await wait('#versions175','版本紀錄過期');
+  assert.doesNotMatch(await version('core').innerText(),/有新版可更新/);
+  assert.match(await version('frontend').innerText(),/部署內容異動/);
+  mode='old';
+  await click('reloadOps');
+  await wait('#versions175','工作站資料過期');
+  await click('copyOps');
+  assert.doesNotMatch(await copied(),/核對一致|有新版可更新/);
+  assert.deepEqual(calls,['asr','suggest','chat']);
+  console.log('PASS version drift, independent services, expiry, copy, 4 widths');
   assert.deepEqual(errors,[]);
   console.log('PASS diagnostics, explicit copy, health check, no GPU on failure, 3 pinned probes, 4 widths');
 }

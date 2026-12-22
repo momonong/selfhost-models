@@ -57,7 +57,7 @@ def test_per_project_keys_and_labels(registry):
 
 def test_workstation_build_with_only_tracked_files(tmp_path):
     for name in ("build.py", "site.example.json", "admin.js", "admin.html", "overview.js",
-                 "overview.html", "workstation.css", "guides.js", "health.js", "check.wav"):
+                 "overview.html", "workstation.css", "guides.js", "health.js", "versions.js", "check.wav"):
         shutil.copyfile(STATION / name, tmp_path / name)
     cmd = [sys.executable, "-B", "build.py", str(ROOT / "selfhost_models/cball_ui.html")]
     subprocess.run(cmd, cwd=tmp_path, check=True)
