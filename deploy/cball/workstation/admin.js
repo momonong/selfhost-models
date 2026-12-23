@@ -20,7 +20,7 @@ async function management(payload){
  const r=await fetch('/selfhost/management',options);
  if(r.status===401){location.replace('/selfhost/');throw Error('請重新登入')}
  if(r.status===409)throw Error('資料已變更。請取消後重新開啟此頁籤。');
- if(r.status===422&&payload?.action==='tags')throw Error('請檢查版本號、標籤與備註。同一組專案和使用者只能有一則備註。');
+ if(r.status===422&&payload?.action==='tags')throw Error('請檢查模型類型、版本號、標籤與備註。同一組專案和使用者只能有一則備註。');
  if(r.status===422)throw Error('請檢查名稱、標籤和選用模型，名稱不可重複。');
  if(!r.ok)throw Error('操作未完成，請重新整理檢查。');
  return r.json();
@@ -61,6 +61,43 @@ function displayVersion(id){
  const versions=registryState.display_versions;
  return id&&versions&&Object.hasOwn(versions,id)?versions[id]:'';
 }
+// Display metadata only. A category never creates a test route or grants model access.
+const modelTypes={
+ llm:['文字生成','LLM'], asr:['語音辨識','ASR'], tts:['語音合成','TTS'],
+ vision:['視覺辨識','Vision'], vlm:['多模態','VLM'], embedding:['向量嵌入','Embedding'],
+ image_generation:['圖像生成',''], other:['其他','']
+};
+function typeOverride(id){
+ const types=registryState?.model_types;
+ return id&&types&&Object.hasOwn(types,id)&&Object.hasOwn(modelTypes,types[id])?types[id]:'auto';
+}
+function automaticType(id){
+ const caps=models.find(m=>m?.id===id)?.capabilities;
+ if(caps){
+  const has=(...names)=>names.some(key=>caps[key]===true);
+  const image=has('vision','image_input','vision_input','image_understanding');
+  if(has('vlm','multimodal')||(has('chat')&&image))return 'vlm';
+  if(has('image_generation','text_to_image'))return 'image_generation';
+  if(has('embeddings','embedding'))return 'embedding';
+  if(has('speech_synthesis','text_to_speech','tts'))return 'tts';
+  if(has('transcription','segment_suggestions','asr'))return 'asr';
+  if(image||has('object_detection','image_classification'))return 'vision';
+  if(has('chat','text_generation'))return 'llm';
+ }else{
+  // Preserve the two existing card families when the catalog is still loading or unavailable.
+  if(/^whisper(?:-|$)/i.test(id))return 'asr';
+  if(/^gemma(?:-|$)/i.test(id))return 'llm';
+ }
+ return 'other';
+}
+async function refreshCatalog(){
+ await loadModels();
+ // Management and the studio catalog can resolve in either order.
+ if(!el('labels').hidden){
+  renderModels();
+  if(el('editor').open)el('modelType')?.dispatchEvent(new Event('change'));
+ }
+}
 // Only the version is removable. The quantization stays in the card's model ID.
 function modelEntry(id){
  const suffix=id.match(/^(.+)-(v\d+(?:\.\d+)*(?:-(?:rc|alpha|beta)\d+)?)(-q[234568](?:_[01]|_k(?:_[sml])?)?)?$/i);
@@ -72,7 +109,8 @@ function modelEntry(id){
  const display=displayName(family);
  const alias=typeof display==='string'?display:stem;
  const name=alias.replace('（微調）','');
- const kind=/^whisper(?:-|$)/i.test(base)?'voice':/^gemma(?:-|$)/i.test(base)?'text':'model';
+ const override=typeOverride(id);
+ const kind=override==='auto'?automaticType(id):override;
  const idVersion=suffix?.[2]||'';
  return {id,base,name,alias,kind,quantization,idVersion,version:displayVersion(id)||idVersion};
 }
@@ -126,22 +164,34 @@ function tagLine(entry,index){
  return row;
 }
 
+// Keep the type, artwork and accent attached to the selected ID, even within a version group.
+function paintModelType(card,kind){
+ if(card.dataset.kind===kind)return;
+ card.dataset.kind=kind;
+ card.querySelector('.model-category').textContent=modelTypes[kind][0];
+ card.querySelector('.model-symbol').replaceChildren(el(kind+'Glyph').content.cloneNode(true));
+ const trace=card.querySelector('.model-trace');
+ trace.replaceChildren();
+ for(let i=0;i<9;i++){
+  const line=document.createElementNS(trace.namespaceURI,'path');
+  let d;
+  switch(kind){
+   case 'asr':d='M0 58 C76 '+(84-6*i)+' 75 '+(-41+10*i)+' 139 '+(36+2*i)+' S204 '+(20+i*6)+' 224 30';break;
+   case 'llm':d='M10 73 Q'+(140-i*4)+' '+(64+i*3)+' 154 '+(-3+4*i)+' Q'+(171+2*i)+' '+(45-i*3)+' 214 61';break;
+   case 'tts':d='M'+(30+8*i)+' 74 Q'+(91+8*i)+' 49 '+(51+9*i)+' '+(29-3*i);break;
+   case 'vision':d='M'+(26+i*10)+' 74 v-36 q0 -10 10 -10 h130 M28 '+(31+5*i)+' H204';break;
+   case 'vlm':d='M'+(28+7*i)+' 78 v-29 q0 -16 16 -16 h37 l22 18 h44 q12 0 12 12 v15';break;
+   case 'embedding':d='M8 63 L'+(30+6*i)+' '+(60-4*i)+' L111 56 L'+(122+6*i)+' '+(14+i*6)+' L196 44';break;
+   case 'image_generation':d='M21 79 Q'+(58+10*i)+' '+(26-i*4)+' 130 61 T215 24';break;
+   default:d='M22 '+(42+i*4)+' l72 -26 84 26 22 -8';
+  }
+  line.setAttribute('d',d);
+  trace.append(line);
+ }
+}
 function renderModelCard(entries){
  const card=el('modelCard').content.firstElementChild.cloneNode(true);
- const {base,kind,name}=entries[0];
- card.dataset.kind=kind;
- card.querySelector('.model-symbol').append(el(kind+'Glyph').content.cloneNode(true));
- // Header illustration is decorative, independent of audio and usage data.
- if(kind!=='model'){
-  const trace=card.querySelector('.model-trace');
-  for(let i=0;i<10;i++){
-   const curve=document.createElementNS('http://www.w3.org/2000/svg','path');
-   curve.setAttribute('d',kind==='voice'
-    ? 'M0 58 C76 '+(84-6*i)+' 75 '+(-41+10*i)+' 139 '+(36+2*i)+' S204 '+(20+i*6)+' 224 30'
-    : 'M10 73 Q'+(140-i*4)+' '+(64+i*3)+' 154 '+(-3+4*i)+' Q'+(171+2*i)+' '+(45-i*3)+' 214 61');
-   trace.append(curve);
-  }
- }
+ const {base,name}=entries[0];
  const title=card.querySelector('.model-title');
  title.querySelector('h2').textContent=name;
  const status=card.querySelector('.model-status'), editTags=card.querySelector('.edit-tags');
@@ -149,6 +199,7 @@ function renderModelCard(entries){
  function show(entry){
   const {id,registered,pairs}=entry;
   card.setAttribute('aria-label',id);
+  paintModelType(card,entry.kind);
   const code=card.querySelector('.model-identity');
   code.textContent=id;
   code.hidden=id===name;
@@ -182,7 +233,7 @@ function renderModelCard(entries){
    const entry=entries[select.selectedIndex];
    selectedTags.set(base,entry.id);
    show(entry);
-   el('modelCount').textContent=[entry.id,entry.version&&'版本 '+entry.version,status.textContent,
+   el('modelCount').textContent=[entry.id,modelTypes[entry.kind][0],entry.version&&'版本 '+entry.version,status.textContent,
     entry.pairs.length+' 組標籤'].filter(Boolean).join('，');
   };
   control.append(select);
@@ -198,12 +249,12 @@ function renderModels(){
  const buttons=el('modelFilter').querySelectorAll('button');
  const filter=el('modelFilter').querySelector('[aria-pressed="true"]').dataset.filter;
  const query=el('modelSearch').value.trim().toLowerCase();
- const ids=new Set([...models,...Object.keys(tags),...Object.keys(registryState.display_versions||{})]);
+ const ids=new Set([...models,...Object.keys(tags),...Object.keys(registryState.display_versions||{}),...Object.keys(registryState.model_types||{})]);
  const groups=new Map(), counts={all:0,registered:0,pending:0};
  for(const id of ids){
   const pairs=Object.hasOwn(tags,id)?tags[id]:[];
   const entry={...modelEntry(id),registered:models.includes(id),pairs};
-  if(query&&![id,entry.alias,entry.version,entry.quantization,...pairs.flat()].some(s=>s.toLowerCase().includes(query)))continue;
+  if(query&&![id,entry.alias,entry.version,entry.quantization,...modelTypes[entry.kind],...pairs.flat()].some(s=>s.toLowerCase().includes(query)))continue;
   const state=entry.registered?'registered':'pending';
   counts.all++;counts[state]++;
   if(filter!=='all'&&filter!==state)continue;
@@ -251,6 +302,36 @@ function fieldInput(parent,label,value='',required=true){
  input.value=value;input.maxLength=48;input.required=required;input.autocomplete='off';
  wrapper.append(input);parent.append(wrapper);return input;
 }
+function typeField(parent,entry,input){
+ const label=node('label','模型類型'), field=node('div',''),select=node('select','');
+ const icon=node('span',''),help=node('small','');
+ field.className='type-picker';
+ select.id='modelType';label.htmlFor=select.id;
+ help.id='typeHelp';help.setAttribute('aria-live','polite');
+ select.setAttribute('aria-describedby',help.id);
+ icon.setAttribute('aria-hidden','true');
+ select.add(new Option('自動判斷','auto'));
+ for(const [kind,[name,abbr]] of Object.entries(modelTypes)){
+  select.add(new Option(abbr?name+' · '+abbr:name,kind));
+ }
+ select.value=typeOverride(entry.id);
+ function preview(){
+  const id=entry.id||input.value.trim(),auto=select.value==='auto';
+  const kind=auto?automaticType(id):select.value;
+  field.dataset.kind=kind;
+  icon.replaceChildren(el(kind+'Glyph').content.cloneNode(true));
+  if(!auto)help.textContent='手動指定只影響管理頁顯示。';
+  else if(!id)help.textContent='依 API 能力判斷，可手動指定。';
+  else if(kind==='other')help.textContent='無法辨識類型，將顯示「其他」。';
+  else help.textContent=(models.find(m=>m?.id===id)?.capabilities?'依 API 能力':'依模型名稱')+'判斷為「'+modelTypes[kind][0]+'」。';
+ }
+ select.onchange=preview;
+ if(input)input.addEventListener('input',preview);
+ preview();
+ field.append(icon,select);
+ parent.append(label,field,help);
+ return select;
+}
 function edit(action,entry={}){
  if(!registryState)return;
  const parent=el('fields');parent.replaceChildren();el('saveError').textContent='';
@@ -269,17 +350,22 @@ function edit(action,entry={}){
    id=fieldInput(parent,'模型 ID');
    id.placeholder='與部署時的模型 ID 一致';
   }
-  const version=fieldInput(parent,'版本號（選填）',displayVersion(entry.id),false);
+  const meta=node('div',''),typeBox=node('div',''),versionBox=node('div','');
+  meta.className='model-fields';
+  meta.append(typeBox,versionBox);
+  parent.append(meta);
+  const type=typeField(typeBox,entry,id);
+  const version=fieldInput(versionBox,'版本號（選填）',displayVersion(entry.id),false);
   version.maxLength=32;
   version.placeholder='例如 v1.2.0 或 2026.12';
-  version.parentElement.className='version-field';
   const inferred=entry.id&&modelEntry(entry.id).idVersion;
   const hint=node('small',inferred?'留白會使用模型 ID 中的 '+inferred+'。只影響管理頁顯示與排序。':
    '僅供管理頁顯示與排序。Q4、Q8 是量化規格，無須填入。');
   hint.id='versionHelp';
   version.setAttribute('aria-describedby',hint.id);
   const rows=node('div','');rows.className='pairs';
-  parent.append(hint,rows);
+  versionBox.append(hint);
+  parent.append(rows);
   function pair(values=['',''],note=''){
    const row=node('div','');row.className='pair';
    const project=fieldInput(row,'專案',values[0],false);
@@ -313,7 +399,8 @@ function edit(action,entry={}){
   parent.append(add);
   editing=()=>{
    const model=entry.id||id.value.trim(), display_version=version.value.trim();
-   if(!entry.id&&(Object.hasOwn(registryState.tags,model)||displayVersion(model))){
+   const model_type=type.value;
+   if(!entry.id&&(Object.hasOwn(registryState.tags,model)||displayVersion(model)||typeOverride(model)!=='auto')){
     throw Error('這個 ID 已有資料，請按模型卡片右上角的「編輯」。');
    }
    const pairs=[], notes=[];
@@ -321,8 +408,8 @@ function edit(action,entry={}){
     const [project,user]=row.querySelectorAll('input');
     const note=row.querySelector('textarea').value.trim();
     if(!project.value.trim()&&!user.value.trim()){
-     // The initial empty row on a model without owners is optional for version-only edits.
-     if(!existing&&rows.children.length===1&&!note&&(display_version||displayVersion(entry.id)))continue;
+     // The initial blank pair can be left untouched when only display metadata changes.
+     if(!existing&&rows.children.length===1&&!note)continue;
      project.setCustomValidity('請填寫專案或使用者，或移除此列。');
      project.reportValidity();
      throw Error('請檢查空白的標籤列。');
@@ -330,8 +417,8 @@ function edit(action,entry={}){
     pairs.push([project.value.trim(),user.value.trim()]);
     notes.push(note);
    }
-   if(!entry.id&&!pairs.length&&!display_version)throw Error('請填寫版本號或新增一組標籤。');
-   return {...payload,model,pairs,notes,display_version};
+   if(!entry.id&&!pairs.length&&!display_version&&model_type==='auto')throw Error('請指定模型類型、填寫版本號或新增一組標籤。');
+   return {...payload,model,pairs,notes,display_version,model_type};
   };
  }else if(action==='create'||action==='scope'){
   const name=action==='create'?fieldInput(parent,'專案 / 服務名稱'):null;

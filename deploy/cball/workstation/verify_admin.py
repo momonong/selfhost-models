@@ -208,7 +208,11 @@ try:
     mutation('tags',model=models[0],pairs=pairs)
     assert req('management')['tags'][models[0]]==pairs
     version='lab-v2.0-test'
-    result=mutation('tags',model=models[0],pairs=pairs,notes=['test only','lab'],display_version=version)
+    result=mutation('tags',model=models[0],pairs=pairs,notes=['test only','lab'],display_version=version,model_type='vision')
+    assert req('management')['model_types']=={models[0]:'vision'}
+    req('management',422,dict(action='tags',revision=result['data']['revision'],model=models[0],
+                              pairs=[],model_type='invalid'))
+    assert req('management')['model_types']=={models[0]:'vision'}
     assert req('management')['display_versions']=={models[0]:version}
     req('management',422,dict(action='tags',revision=result['data']['revision'],model=models[0],
                               pairs=[],display_version='x'*33))
@@ -218,6 +222,10 @@ try:
     assert req('management')['tag_notes'][models[0]]==['test only','lab']
     studio=req('studio/models')
     assert 'test only' not in str(studio) and version not in str(studio)
+    assert 'model_types' not in studio
+    mutation('tags',model=models[0],pairs=pairs,model_type='auto')
+    assert not req('management')['model_types']
+    assert req('management')['tag_notes'][models[0]]==['test only','lab']
     req('v1/models',401)
     row=mutation('create',name='synthetic',models=models[:1])
     t=row['token']

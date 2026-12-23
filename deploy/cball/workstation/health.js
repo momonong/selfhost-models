@@ -345,4 +345,4 @@ el('checkBasic').onclick=()=>runChecks(false);
 el('checkFull').onclick=()=>runChecks(true);
 enableGuideCopy(el('copyHealth'),'檢查報告',()=>healthReport);
 drawChecks();
-loadModels();
+refreshCatalog();

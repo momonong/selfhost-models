@@ -367,7 +367,7 @@ async function check(browser) {
   const gemma=table.locator('[aria-label="'+q4+'"]'), other=table.locator('[aria-label="'+q8+'"]');
   const versionBadge=gemma.locator('.model-version');
   const versionField=editor.getByRole('textbox',{name:'版本號（選填）',exact:true});
-  assert.equal(await table.locator('[data-kind=text] select').count(),0);
+  assert.equal(await table.locator('[data-kind=llm] select').count(),0);
   assert.match(await gemma.innerText(),/量化 Q4/);
   assert.match(await other.innerText(),/量化 Q8/);
   assert.equal(await versionBadge.isVisible(),false);
@@ -566,9 +566,118 @@ async function check(browser) {
   console.log('PASS diagnostics, explicit copy, health check, no GPU on failure, 3 pinned probes, 4 widths');
 }
 
+// No model or key is created. Only the admin registry response and capability flags are fixtures.
+async function checkModelTypes(browser){
+  const context=await browser.newContext({offline:true,serviceWorkers:'block',viewport:{width:1440,height:1000}});
+  const page=await context.newPage(), errors=[];
+  page.setDefaultTimeout(5000);
+  page.on('pageerror',e=>errors.push(e.name));
+  const cases=[
+    ['qwen-v1',{chat:true},'llm','文字生成'],
+    ['qwen-v2',{chat:true,vision:true},'vlm','多模態'],
+    ['generic-asr',{transcription:true},'asr','語音辨識'],
+    ['generic-tts',{text_to_speech:true},'tts','語音合成'],
+    ['generic-camera',{object_detection:true},'vision','視覺辨識'],
+    ['generic-search',{embeddings:true},'embedding','向量嵌入'],
+    ['generic-paint',{image_generation:true},'image_generation','圖像生成'],
+    ['generic-unknown',{chat:false,transcription:'true'},'other','其他'],
+    ['whisper-demo',{chat:true},'llm','文字生成']
+  ];
+  const data=cases.map(([id,capabilities])=>({...text,id,capabilities}));
+  const registry={models:data.map(m=>m.id),keys:[],revision:1,tags:{},model_types:{}};
+  let release;
+  const gate=new Promise(resolve=>{release=resolve});
+  await context.route('**/*',async route=>{
+    const req=route.request(), url=new URL(req.url());
+    if(url.origin===origin){
+      if(url.pathname==='/selfhost/')return route.fulfill({body:pageFile,contentType:'text/html; charset=utf-8'});
+      if(url.pathname==='/selfhost/studio/models'){
+        await gate;
+        return route.fulfill({json:{data},headers});
+      }
+      if(url.pathname==='/selfhost/management'){
+        if(req.method()==='GET')return route.fulfill({json:registry});
+        const body=req.postDataJSON();
+        assert.equal(body.action,'tags');
+        assert.equal(body.revision,registry.revision);
+        assert.deepEqual(body.pairs,[]);
+        assert.deepEqual(body.notes,[]);
+        if(body.model_type==='auto')delete registry.model_types[body.model];
+        else registry.model_types[body.model]=body.model_type;
+        registry.revision++;
+        return route.fulfill({json:{data:registry}});
+      }
+    }
+    errors.push('unexpected request');
+    return route.abort();
+  });
+  const labels=()=>page.locator('[data-page=labels]').click();
+  const card=id=>page.locator('#modelList .model-card[aria-label="'+id+'"]');
+  const dialog=page.locator('#editor');
+  const type=dialog.getByRole('combobox',{name:'模型類型',exact:true});
+  const save=async()=>{await page.locator('#applyEdit').click();await dialog.waitFor({state:'hidden'})};
+  await page.goto(origin+'/selfhost/');
+  await labels();
+  // Registry loads before the asynchronous studio catalog.
+  await card('qwen-v2').waitFor();
+  assert.equal(await card('qwen-v2').getAttribute('data-kind'),'other');
+  release();
+  await card('qwen-v2').locator('.model-category').filter({hasText:'多模態'}).waitFor();
+  const checkType=async ([id,,kind,label])=>{
+    assert.equal(await card(id).getAttribute('data-kind'),kind,id);
+    assert.equal(await card(id).locator('.model-category').innerText(),label);
+    assert.equal(await card(id).locator('.model-symbol svg').count(),1);
+    assert.ok(await card(id).locator('.model-trace path').count()>0);
+  };
+  for(const info of cases.slice(1))await checkType(info);
+  const picker=page.getByRole('combobox',{name:'切換 qwen 的版本'});
+  await picker.selectOption('qwen-v1');
+  await checkType(cases[0]);
+  await card('qwen-v1').locator('.edit-tags').click();
+  assert.equal(await type.inputValue(),'auto');
+  assert.equal(await type.locator('option').count(),9);
+  await type.selectOption('other');
+  await save();
+  assert.deepEqual(registry.model_types,{'qwen-v1':'other'});
+  await picker.selectOption('qwen-v2');
+  await checkType(cases[1]);
+  await picker.selectOption('qwen-v1');
+  await checkType(['qwen-v1',{},'other','其他']);
+  await card('qwen-v1').locator('.edit-tags').click();
+  assert.equal(await type.inputValue(),'other');
+  await type.selectOption('auto');
+  await save();
+  await checkType(cases[0]);
+  await page.setViewportSize({width:375,height:740});
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+  await page.locator('#newLabel').click();
+  await dialog.getByRole('textbox',{name:'模型 ID'}).fill('custom-upload');
+  await type.selectOption('embedding');
+  assert.ok(await type.evaluate(s=>s.offsetHeight>=44&&getComputedStyle(s).backgroundColor==='rgb(255, 255, 255)'));
+  await save();
+  assert.deepEqual(registry.model_types,{'custom-upload':'embedding'});
+  await page.reload();
+  await labels();
+  await card('custom-upload').waitFor();
+  await checkType(['custom-upload',{},'embedding','向量嵌入']);
+  assert.match(await card('custom-upload').innerText(),/尚未部署/);
+  await page.locator('#modelSearch').fill('向量嵌入');
+  await page.locator('#modelList .model-card').nth(1).waitFor();
+  assert.equal(await page.locator('#modelList .model-card').count(),2);
+  await card('custom-upload').locator('.edit-tags').click();
+  assert.equal(await type.inputValue(),'embedding');
+  await type.selectOption('auto');
+  await save();
+  assert.equal(await card('custom-upload').count(),0);
+  assert.deepEqual(registry.model_types,{});
+  assert.deepEqual(errors,[]);
+  await context.close();
+  console.log('PASS eight types, delayed catalog, version-specific override and reset, mobile pre-registration and search');
+}
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CBALL_TEST_BROWSER || undefined,
     headless:true, args:['--disable-background-networking','--disable-gpu','--disable-extensions',
       '--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--use-file-for-fake-audio-capture='+wav]});
-  try { await check(browser); } finally { await browser.close(); }
+  try { await check(browser); await checkModelTypes(browser); } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -74,6 +74,9 @@ def change(data, req):
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*',model) or not isinstance(pairs,list) or len(pairs)>32:
             raise ValueError
         # Portal metadata only. Never use the display label for a gateway model_version pin.
+        kind = req.get('model_type', 'auto')
+        if kind not in ('auto', 'llm', 'asr', 'tts', 'vision', 'vlm', 'embedding', 'image_generation', 'other'):
+            raise ValueError
         version = req.get('display_version', '')
         if not isinstance(version, str) or len(version) > 32 or not version.isprintable():
             raise ValueError
@@ -97,6 +100,11 @@ def change(data, req):
             if value in result and result[value] != note:
                 raise ValueError
             result[value] = note
+        # Persist only explicit overrides. An older editor must not erase a newer assignment.
+        if kind != 'auto':
+            data.setdefault('model_types', {})[model] = kind
+        elif 'model_type' in req:
+            data.get('model_types', {}).pop(model, None)
         if version:
             data.setdefault('display_versions', {})[model] = version
         elif 'display_version' in req:  # Explicit clear. Omission by an older editor preserves it.

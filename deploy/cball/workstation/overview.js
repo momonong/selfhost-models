@@ -16,7 +16,7 @@ function tab(id){
 for(const b of el('toolnav').querySelectorAll('button'))b.onclick=()=>tab(b.dataset.page);
 el('toggle').onclick=()=>{
  if(busy)return;
- loadModels();
+ refreshCatalog();
  if(!el('labels').hidden||!el('keys').hidden)loadManagement();
 };
 el('logout').onclick=async()=>{

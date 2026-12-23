@@ -120,6 +120,37 @@ def test_invalid_display_version_is_atomic(registry, version):
     assert data["tags"]["demo"] == [["A", "B"]] and data["tag_notes"]["demo"] == ["kept"]
 
 
+@pytest.mark.parametrize("kind", ["llm", "asr", "tts", "vision", "vlm", "embedding", "image_generation", "other"])
+def test_model_type_is_optional_per_exact_id_and_takes_no_grant(registry, kind):
+    first, second = "demo-v1", "demo-v2"
+    data = registry.initial([first])
+    assert "model_types" not in data
+    req = dict(action="tags", model=first, pairs=[["Demo", "Tester"]])
+    registry.change(data, dict(req, notes=["memo"], display_version="v1", model_type=kind))
+    registry.change(data, dict(req, model=second, pairs=[], model_type="other"))
+    registry.save(data)
+    data = registry.read()
+    registry.change(data, req)  # An older client omits all newer display fields.
+    assert registry.view(data)["model_types"] == {first: kind, second: "other"}
+    assert data["models"] == [first] and not data["keys"]
+    registry.change(data, dict(req, model=second, pairs=[], model_type="auto"))
+    assert data["model_types"] == {first: kind}
+    registry.change(data, dict(req, model_type="auto"))
+    assert not data["model_types"]
+    assert data["display_versions"] == {first: "v1"} and data["tag_notes"] == {first: ["memo"]}
+
+
+@pytest.mark.parametrize("kind", ["", "LLM", "custom", "__proto__", None, True, {}, []])
+def test_reject_unknown_model_type_before_any_change(registry, kind):
+    data = registry.initial(["demo"])
+    req = dict(action="tags", model="demo", pairs=[["A", "B"]])
+    registry.change(data, dict(req, notes=["kept"], display_version="v2", model_type="vision"))
+    before = json.dumps(data, sort_keys=True)
+    with pytest.raises(ValueError):
+        registry.change(data, dict(req, model_type=kind, display_version="", pairs=[], notes=[]))
+    assert json.dumps(data, sort_keys=True) == before
+
+
 def test_notes_follow_the_tag_and_keep_existing_keys_and_old_clients_working(registry):
     data = registry.initial(["asr"])
     data.pop("tag_notes", None)  # Pre-upgrade registry.
