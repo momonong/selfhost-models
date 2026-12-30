@@ -29,6 +29,7 @@ def site(tmp_path, monkeypatch):
     m = load("deploy/cball/workstation/inventory.py")
     m.TARGET = tmp_path
     m.ROOT = tmp_path
+    m.INBOX = tmp_path / "inbox"
     roles = ("backend", "frontend", "core")
     live = {}
 
@@ -103,6 +104,34 @@ def test_refresh_never_learns_deployment_and_expired_receipt_is_rejected(site):
         m.update(req, release=False)
 
 
+def test_portal_digest_requires_explicit_tracked_readonly_binding(site):
+    m, data, live = site
+    portal = "/portal/portal.py"
+    name = "cball-selfhost-portal-1"
+    req = dict(base=m.plan(data)["base"], private=data[PRIV]["ref"],
+               workspace={"sha": NEW, "page": "3"*64, "time": int(time.time()), "portal": "5"*64,
+                          "monitor": m.hashlib.sha256(Path(m.__file__).read_bytes()).hexdigest()})
+    with pytest.raises(ValueError, match="portal binding"):
+        m.update(req, release=True)
+    m.units(data, PUB)[name]["files"][portal] = "4"*64
+    path = m.ROOT / "versions.json"
+    m.save(path, data)
+    req["base"] = m.plan(data)["base"]
+    live[name]["mounts"].extend([{"Destination": portal, "RW": False},
+                                 {"Destination": "/station-edits", "RW": True}])
+    live[name]["files"][portal] = "4"*64
+    with pytest.raises(ValueError, match="differ"):
+        m.update(req, release=True)
+    live[name]["files"][portal] = "5"*64
+    live[name]["mounts"][1]["RW"] = True
+    with pytest.raises(ValueError, match="differ"):
+        m.update(req, release=True)
+    assert m.read(path) == data
+    live[name]["mounts"][1]["RW"] = False
+    m.update(req, release=True)
+    assert m.units(m.read(path), PUB)[name]["files"][portal] == "5"*64
+
+
 def test_accept_only_declared_images_and_page_after_verification(site):
     m, data, live = site
     live["cball-live-175-backend-1"].update(image=OTHER, revision=NEW)
@@ -153,6 +182,43 @@ def test_no_partial_registration_on_failure(site, monkeypatch, bad):
     with pytest.raises((ValueError, OSError)):
         m.update(req, release=bad != "refresh")
     assert path.read_bytes() == before
+
+
+def test_portal_release_only_sends_pinned_git_digest_after_acceptance(tmp_path, monkeypatch):
+    client = load("scripts/cball_versions.py")
+    page = tmp_path / "workspace.html"
+    page.write_bytes(b"fixture")
+    receipt = {}
+    pins = dict.fromkeys(client.PATHS, OLD)
+
+    def host(target, operation, payload=None):
+        if operation == "plan":
+            return dict(base=OLD, repo="example/neuroai", pins=pins)
+        assert operation == "accept"
+        receipt.update(payload)
+        return dict(pins=pins)
+
+    def blob(command):
+        assert command[:4] == ["git", "-C", str(client.ROOT), "show"]
+        assert command[4].startswith(NEW + ":deploy/cball/workstation/")
+        return command[4].split("/")[-1].encode()
+
+    monkeypatch.setattr(client, "host", host)
+    monkeypatch.setattr(client, "check_origin", lambda *args: None)
+    monkeypatch.setattr(client, "git", lambda *args: NEW)
+    monkeypatch.setattr(client, "reference", lambda *args: dict(sha=NEW, time=int(time.time())))
+    monkeypatch.setattr(client, "compare", lambda *args: "shared")
+    monkeypatch.setattr(client.subprocess, "check_output", blob)
+    args = ["--neuroai", str(tmp_path), "release"]
+    check = ["--", sys.executable, "-c", "pass"]
+    with pytest.raises(SystemExit):
+        client.main(args + ["--portal"] + check)
+    assert not receipt
+    for extra in [[], ["--portal"]]:
+        assert client.main(args + ["--workspace", str(page)] + extra + check) == 0
+        assert receipt["images"] == {}
+        assert receipt["workspace"]["monitor"] == client.hashlib.sha256(b"inventory.py").hexdigest()
+        assert receipt["workspace"].get("portal") == (client.hashlib.sha256(b"portal.py").hexdigest() if extra else None)
 
 
 def test_failed_acceptance_command_does_not_contact_host(tmp_path):

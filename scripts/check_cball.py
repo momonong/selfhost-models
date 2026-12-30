@@ -58,11 +58,12 @@ def check_proxy():
         args = [*common, "--network", "container:" + proxy, "--cap-drop", "ALL", "--memory", "512m",
                 "--env", "PYTHONPATH=/test", "--env", "PYTHONDONTWRITEBYTECODE=1",
                 "--env", "PYTHONOPTIMIZE=0", "--workdir", "/test"]
-        for directory in ("/auth", "/registry", "/run/cball", "/tmp", "/status"):
+        for directory in ("/auth", "/registry", "/run/cball", "/tmp", "/status", "/station-edits"):
             args += ["--tmpfs", directory + ":rw,noexec,nosuid,size=8m,mode=0700"]
 
         # Mount only test inputs. The checkout can also contain private, untracked site files.
-        for name in ("verify_admin.py", "set_account.py", "registry.py", "portal.py", "managed_gateway.py"):
+        for name in ("verify_admin.py", "set_account.py", "registry.py", "portal.py", "managed_gateway.py",
+                     "inventory.py", "architecture.example.md", "site.example.json"):
             args += mount(STATION / name, "/test/" + name)
         for name in ("__init__.py", "cball.py", "cball_audio.py", "home_api.py"):
             args += mount(ROOT / "selfhost_models" / name, "/test/selfhost_models/" + name)

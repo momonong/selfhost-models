@@ -13,7 +13,8 @@ import registry
 
 if not __debug__:
     raise RuntimeError('Run the workstation check with Python assertions enabled')
-assert all(Path(d).is_mount() for d in ['/auth','/registry','/run/cball','/status'])
+assert all(Path(d).is_mount() for d in ['/auth','/registry','/run/cball','/status','/station-edits'])
+assert not any(Path('/station-edits').iterdir())
 assert not ACCOUNT.exists() and not registry.FILE.exists() and not Path('/status/inventory.json').exists()
 base=Path('/run/cball')
 models=['whisper-all19','gemma-3-12b-it']
@@ -42,7 +43,7 @@ def req(path,expected=200,body=None,key='',port=18763,origin='https://cball.comp
     assert r.status==expected,(path,r.status,expected)
     c.close()
     if path=='login':return r.getheader('Set-Cookie').split(';')[0]
-    return json.loads(raw) if raw and expected==200 else {}
+    return json.loads(raw) if raw and expected in (200,202) else {}
 
 def check_proxy_limits():
     """Nginx must decide these requests before reading or forwarding the body."""
@@ -54,6 +55,7 @@ def check_proxy_limits():
         (studio, 60 * 1024**2 + 1, 413),
         ('/selfhost/login', 4097, 413),
         ('/selfhost/management', 16385, 413),
+        ('/selfhost/inventory', 16385, 413),
     ):
         conn = h.HTTPConnection('127.0.0.1', 18763, timeout=5)
         try:
@@ -165,6 +167,59 @@ def verify_studio():
             assert not thread.is_alive()
 
 
+def verify_record():
+    import inventory as m
+    m.ROOT = Path('/tmp')
+    m.ARCHITECTURE = m.ROOT / 'architecture.local.md'
+    m.INBOX = Path('/station-edits')
+    text = Path('architecture.example.md').read_text()
+    for key, value in json.loads(Path('site.example.json').read_bytes()).items():
+        text = text.replace('@@' + key + '@@', value)
+    m.ARCHITECTURE.write_text(text.replace('2026-12-20', '2020-01-01'))
+
+    def report(consume=True, age=0):
+        status = m.process_edit(consume=consume)
+        record = m.architecture(m.ARCHITECTURE)
+        m.save(Path('/status/inventory.json'), dict(status, time=time.time()-age, architecture=record))
+        return record
+
+    doc = report(age=151)
+    change = dict(revision=doc['revision'], table='services', action='add', index=None,
+                  values=['Fixture', 'fixture-demo', 'Example', '/demo', '站內'], share_confirmed=False,
+                  service='Fixture', version='v1', location='/demo', reason='test-only',
+                  owner='Fixture team', verification='Passed')
+    req('inventory',503,change)
+    report()
+    req('inventory',401,change,origin='https://example.invalid')
+    req('inventory',422,dict(change, reason='bad\nrow'))
+    req('inventory',422,dict(change, owner='token=invalid'))
+    req('inventory',422,dict(change, path='/tmp'))
+    req('inventory',409,dict(change, revision='1'*12))
+    assert req('inventory')['edit']==dict(state='idle')
+    accepted=req('inventory',202,change)
+    assert accepted['state']=='pending'
+    req('inventory',409,change)
+    assert report(consume=False)==doc
+    snapshot=req('inventory')
+    assert snapshot['edit']==accepted and 'test-only' not in json.dumps(snapshot)
+    updated=report()
+    assert updated['services'][-1]==change['values'] and updated['changes'][:-1]==doc['changes']
+    expected=dict(id=accepted['id'],state='applied',revision=updated['revision'])
+    for consume in (True, False):
+        assert report(consume)==updated
+        assert req('inventory')['edit']==expected
+    req('inventory',409,change)
+    # A manual update wins while a request is queued. Never overwrite or replay the stale change.
+    request=req('inventory',202,dict(change, revision=updated['revision'], table='network',
+                    values=['Another service','Internal','站內']))
+    m.ARCHITECTURE.write_bytes(m.ARCHITECTURE.read_bytes()+b'\n')
+    current=report()
+    rejected=req('inventory')['edit']
+    assert rejected['id']==request['id'] and rejected['state']=='rejected'
+    assert current['changes']==updated['changes']
+    print('PASS authenticated station edit, limits, single pending request, host receipt and conflict')
+
+
 def mutation(action,**kw):
     return req('management',body=dict(action=action,revision=req('management')['revision'],**kw))
 
@@ -184,6 +239,7 @@ try:
     check_proxy_limits()
     req('management',401)
     req('inventory',401)
+    req('inventory',401,{})
     req('studio/models',401)
     studio_upload(401)
     session=req('login',204,dict(user='test-user',password=pw))
@@ -191,7 +247,8 @@ try:
     for revision in ('first', 'second'):
         report = {'architecture': {'revision': revision}}
         Path('/status/inventory.json').write_text(json.dumps(report))
-        assert req('inventory') == report
+        assert req('inventory') == dict(report,edit={'state':'disabled'})
+    verify_record()
     assert len(req('studio/models')['data'])==2
     # Match the health tab: a non-audio body must cross authorization, not reach inference.
     check = h.HTTPConnection('127.0.0.1', 18763, timeout=5)

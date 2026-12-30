@@ -91,6 +91,7 @@ def main(argv=None):
     for role in PATHS:
         release.add_argument("--" + role, help="Expected Docker image ID, sha256:... from the build")
     release.add_argument("--workspace", type=Path, help="Exact Selfhost workspace.html deployed from cball")
+    release.add_argument("--portal", action="store_true", help="Also check portal.py from the same cball commit")
     release.add_argument("check", nargs=argparse.REMAINDER, help="-- COMMAND [ARGS...]")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*", args.target):
@@ -98,6 +99,8 @@ def main(argv=None):
     images = {}
     page = None
     if args.action == "release":
+        if args.portal and not args.workspace:
+            parser.error("--portal requires --workspace")
         images = {role: getattr(args, role) for role in PATHS if getattr(args, role)}
         if not images and not args.workspace:
             parser.error("Choose at least one release artifact")
@@ -124,6 +127,10 @@ def main(argv=None):
         monitor = subprocess.check_output(["git", "-C", str(ROOT), "show",
                                            revision + ":deploy/cball/workstation/inventory.py"])
         request["workspace"] = dict(public, page=page, monitor=hashlib.sha256(monitor).hexdigest())
+        if args.portal:
+            portal = subprocess.check_output(["git", "-C", str(ROOT), "show",
+                                              revision + ":deploy/cball/workstation/portal.py"])
+            request["workspace"]["portal"] = hashlib.sha256(portal).hexdigest()
     result = host(args.target, "accept" if args.action == "release" else "refresh", request)
     if result["pins"] != expected:
         raise ValueError("Version receipt not confirmed")

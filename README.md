@@ -4,7 +4,7 @@
 
 [工作站 175 管理與接入](deploy/cball/workstation/README.md) 說明共用推論、帳號設定、專案金鑰、標籤、管理頁建置和驗收。
 
-**調整 175 架構的成員請依[工作站架構維護規則](deploy/cball/workstation/architecture-guide.md)更新正式紀錄並追加驗證結果。** [表格範本](deploy/cball/workstation/architecture.example.md)可查看填法。工作台和兩處架構分享共用主機每分鐘讀取的同一份紀錄。
+**誰調整 175 架構，誰負責登記。** 工作台啟用「工作站架構 → 登記變更」後，可直接核對差異與填寫驗證結果。詳見[工作站架構維護規則](deploy/cball/workstation/architecture-guide.md)及[表格範本](deploy/cball/workstation/architecture.example.md)。工作台和兩處架構分享共用主機每分鐘讀取的同一份紀錄。
 
 修改 Selfhost 時，在專案根目錄執行 `uv run --locked python scripts/check_cball.py --fast`。更新工作台前，移除 `--fast` 一併驗證離線瀏覽器錄音、Nginx 登入與上傳。登入 175 後可執行[健康檢查](deploy/cball/workstation/README.md#健康檢查與問題回報)。部署完成後，依[工作站版本核對](deploy/cball/workstation/README.md#工作站版本核對)自動登記已驗收的服務。詳見[測試環境與結果判讀](deploy/cball/workstation/README.md#更新前測試)。
 

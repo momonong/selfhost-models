@@ -17,7 +17,7 @@
 <span class="status" id="state" role="status" data-for="lab">尚未連線</span>
 <button data-for="labels" hidden id="newLabel" disabled class="primary">新增標籤</button>
 <button data-for="keys" hidden id="newKey" disabled class="primary">建立 API Key</button>
-<div data-for="station" hidden class="tools"><button id="reloadOps">更新狀態</button><button class="primary" id="copyOps" disabled>複製架構給 AI</button></div>
+<div data-for="station" hidden class="tools"><button id="reloadOps">更新狀態</button><button id="copyOps" disabled>複製架構給 AI</button><button id="editRecord" class="primary" disabled>登記變更</button></div>
 </div>
 <div role="status" id="notice"></div>
 <section id="health" class="panel" hidden aria-busy="false" aria-label="工作台健康檢查">
@@ -40,9 +40,10 @@
   <span id="updated" role="status">正在讀取主機盤點…</span>
 </div>
 <p id="lastChange" hidden></p>
+<p id="editStatus" role="status"></p>
 <details class="record-help">
   <summary>變更紀錄與填寫方式</summary>
-  <p>調整服務後，請更新 <code>/data/infrastructure/selfhost/architecture.local.md</code> 的現況表，並在最後一張表追加日期、維護組、變更與驗證結果。請維護者核對後套用，主機每分鐘讀取一次。</p>
+  <p>調整服務後，按「登記變更」選擇項目，確認差異並填妥原因和驗證結果。只換版本可直接進入下一步。主機每分鐘檢查一次，寫入後會更新這裡的紀錄。登記不會部署服務或改動驗收版本。</p>
   <p>分享版只含標為「可分享」的內容與部署版本。變更紀錄、Compose 名稱及部署位置留在站內。</p>
   <div id="changes"></div>
 </details>
@@ -68,3 +69,39 @@
 <h2>資料與維運目錄</h2><div id="dirs"></div>
 </div>
 </section>
+<dialog id="recordDialog" class="manage" aria-labelledby="recordTitle">
+<form id="recordForm" autocomplete="off">
+  <div class="dialog-heading"><h2 id="recordTitle">登記變更</h2><button type="button" class="dialog-close" aria-label="關閉"></button></div>
+  <fieldset id="recordFields">
+    <legend id="recordStep">1 / 2　更新架構</legend>
+    <div class="record-grid">
+      <label>類別<select id="recordTable"><option value="services">服務與部署位置</option><option value="repos">程式庫與部署目錄</option><option value="network">主機與網路</option><option value="dirs">資料與維運目錄</option></select></label>
+      <label>項目<select id="recordItem"></select></label>
+    </div>
+    <div id="recordValues" class="record-grid"></div>
+    <label class="record-check" id="removeOption"><input id="removeRecord" type="checkbox">從架構表移除此項目，保留歷史</label>
+    <p>只換版本時，保留原值即可。請勿填入金鑰、密碼或個資。</p>
+  </fieldset>
+  <fieldset id="recordProof" hidden disabled>
+    <legend>2 / 2　確認差異與驗證結果</legend>
+    <div id="recordDiff"></div>
+    <div id="shareOption">
+      <p>分享版預覽　<span id="sharePreview"></span></p>
+      <label class="record-check"><input id="confirmShare" type="checkbox">確認以上內容可複製給外部 AI</label>
+    </div>
+    <div class="record-grid">
+      <label>影響服務<input id="changeService" required maxlength="80" placeholder="例如 NeuroAI 前端"></label>
+      <label>版本或變更編號<input id="changeVersion" required maxlength="80" placeholder="例如 v2.1 或提交編號"></label>
+      <label class="wide">部署位置<input id="changeLocation" required maxlength="200" placeholder="主機、部署目錄或入口"></label>
+      <label class="wide">變更原因<input id="changeReason" required maxlength="180" placeholder="這次要解決什麼問題？"></label>
+      <label class="wide">驗證結果<input id="changeVerification" required maxlength="360" placeholder="如何檢查？結果如何？"></label>
+      <label class="wide">負責人或維護組<input id="changeOwner" required maxlength="80" placeholder="填寫可供站內追蹤的名稱"></label>
+    </div>
+    <p>只更新架構文件與歷史，部署及驗收版本維持原狀。</p>
+  </fieldset>
+  <div class="save tools">
+    <span id="recordError" role="alert"></span>
+    <button id="recordBack" type="button">取消</button><button id="recordNext" type="submit" class="primary">下一步</button>
+  </div>
+</form>
+</dialog>

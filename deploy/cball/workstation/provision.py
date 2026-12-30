@@ -9,7 +9,7 @@ state = Path('/data/services/selfhost')
 source = Path('/data/backup-staging/migration-20261215/trial')
 assert Path.cwd() == here and not (here/'compose.json').exists()
 assert not any(state.iterdir())
-for n in ['auth','status','active','private']:
+for n in ['auth','status','active','private','architecture-inbox']:
     (state/n).mkdir(mode=0o700)
 private = state/'private'
 
@@ -63,7 +63,8 @@ services['portal'] = sidecar(gw['image'],
     ['python','-B','-m','uvicorn','portal:app','--app-dir','/portal','--host','127.0.0.1',
      '--port','18764','--no-proxy-headers','--no-access-log','--workers','1','--limit-concurrency','48'],
     [bind(here/n,'/portal/'+n) for n in ['portal.py','set_account.py','workspace.html','login.html']]
-    + [bind(state/'auth','/auth',False), bind(state/'status','/status'), bind(private/'studio','/run/cball/studio')])
+    + [bind(state/'auth','/auth',False), bind(state/'status','/status'), bind(private/'studio','/run/cball/studio'),
+       bind(state/'architecture-inbox','/station-edits',False)])
 services['proxy']=sidecar(trial['proxy']['image'],['nginx','-g','daemon off;'],
                           [bind(here/'private.conf','/etc/nginx/nginx.conf')])
 config=dict(name='cball-selfhost',services=services,networks={'front':{'external':True,'name':'cball-live-175_front'}})

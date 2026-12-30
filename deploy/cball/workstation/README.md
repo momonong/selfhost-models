@@ -1,12 +1,30 @@
 # CBALL 工作站 175
 
-正式入口為 [Selfhost](https://cball.computing.ncku.edu.tw/selfhost/)。管理員可以測試模型、編輯模型標籤及管理專案的 API Key。「工作站架構」提供服務、映像、目錄與資源的唯讀盤點。管理頁無法瀏覽主機檔案或操作容器。
+正式入口為 [Selfhost](https://cball.computing.ncku.edu.tw/selfhost/)。管理員可以測試模型、編輯模型標籤及管理專案的 API Key。「工作站架構」提供服務、映像、目錄與資源的唯讀盤點，啟用後可另行登記架構異動。管理頁無法瀏覽主機檔案或操作容器。
 
 ## 工作站架構維護
 
 **誰調整架構，誰更新現況並追加一筆變更紀錄。** 請先看[成員填寫規則及套用步驟](architecture-guide.md)和[Markdown 範本](architecture.example.md)。正式文件是 175 上的 `/data/infrastructure/selfhost/architecture.local.md`。首次導入需一併更新盤點程式與工作台，日後修改文件即可。
 
 「工作站架構」頁首分別標示文件日期、版號與主機盤點時間。「變更紀錄與填寫方式」可查看驗證歷史。「複製架構給 AI」與「接入 175 → 工作站架構」只提供標為「可分享」的指定欄位和部署版本。只在使用者按下複製時寫入剪貼簿。
+
+### 啟用網頁登記
+
+以下供獲得部署授權的維護者使用。既有站點保留 `architecture.local.md`、帳戶、登錄檔、版本基準及排程，不重跑初始安裝。
+
+1. 備份現有 Compose 設定、工作台頁面、portal、盤點程式、架構文件及版本基準。確認 `/data` 掛載正確、盤點每分鐘正常執行，且 `versions/versions.json` 已納管工作台和 `/portal/portal.py`。由盤點帳號建立專用目錄 `/data/services/selfhost/architecture-inbox`，權限 0700。不可用連結或與其他服務共用。
+2. 只在既有 Compose 的 `services.portal.volumes` 附加下列掛載。維持一個 portal process，容器須能在此目錄寫入及原子替換檔案。容器與排程帳號可能不同，送件檔在私有目錄內採 0644 供排程讀取。若使用 UID 映射，先在隔離環境核對兩端權限，勿開放目錄。保留 `/status` 與程式的唯讀掛載，正式文件、主機鎖與版本基準都不掛入容器。
+
+   ```json
+   {"type":"bind","source":"/data/services/selfhost/architecture-inbox","target":"/station-edits","read_only":false,"bind":{"create_host_path":false}}
+   ```
+
+3. 從同一個已核對的 `cball` 提交取得 `inventory.py`、`portal.py` 原始位元組，依站點設定重建 `workspace.html`。核對 Compose 展開結果，只更換盤點程式、portal 程式與頁面，僅重建 portal。既有登入會失效。缺掛載、未啟用排程或盤點過期時網站維持唯讀。
+4. 等到新盤點，確認未登入無法送件，登入可預覽差異並取消。先在隔離環境用 `scripts/check_cball.py` 驗證實際送件，不在正式文件寫測試資料。正式站有真實變更要登記時，再核對寫入後的版號、歷史及兩處分享。依[部署驗收](#部署完成後自動登記)用 `--workspace` 加 `--portal` 登記此次發布。
+
+登入後的 `POST /selfhost/inventory` 限同源管理頁、JSON 及 16 KiB。202 表示收件，409 表示另一筆待處理或版號不符。只保留最新一筆 `request.json`，下一筆會取代它。主機持有 `versions/monitor.lock` 時檢查欄位、原版號與舊紀錄，寫入後保存 `versions/architecture-result.json`。網站以 `GET /selfhost/inventory` 同時讀回盤點與結果。版本刷新不會處理新送件。不要手改送件檔、回條或正式文件。
+
+回復前先暫停網頁受理、核對是否有待寫入的申請。保留正式文件、送件目錄及回條，成對還原先前的 Compose、程式、網頁與版本基準，再核對下一輪盤點。再次啟用前須核對未處理的申請，以免意外套用。
 
 ## 175 的共用推論
 
@@ -128,7 +146,7 @@ uv run --locked python scripts/cball_versions.py --neuroai "$NEUROAI" release   
 
 - 主機執行 `/data/infrastructure/selfhost/inventory.py`，版本基準在同層的 `versions/versions.json`。工作台只唯讀掛載 `/data/services/selfhost/status/` 中的盤點結果，不提供 Docker socket 或寫入版本的網頁 API。
 - 初次導入需從已驗收的發布資料建立基準。保留原有的 Selfhost 六個容器、映像 ID 與唯讀掛載檔案摘要。NeuroAI 在 `neuroai.repo` 指定與站點設定相符的 GitHub owner/repo，`containers` 分別記錄三個容器的 `name`、`image`、`revision`、`files`，`ref` 存放私有分支最近一次核對。基準與 `monitor.lock`、`public.json` 僅供主機維護者使用，請勿提交到 Git。
-- `--workspace` 只採認工作台頁面和該次 Selfhost 提交。其他 Selfhost 容器或掛載若要更換，需在其部署流程另行核對建置清單，保留可回復基準。切勿用即時盤點覆蓋整份基準。回復時成對還原盤點程式、版本紀錄和原先網頁，再核對下一次排程。
+- `--workspace` 只採認工作台頁面和該次 Selfhost 提交。若同步更新 portal，在 `--workspace "$DEPLOYED_HTML"` 後、`--` 之前加 `--portal`，會額外核對該提交的 `portal.py` 與已納管的唯讀掛載。其他 Selfhost 容器或掛載若要更換，需在其部署流程另行核對建置清單，保留可回復基準。切勿用即時盤點覆蓋整份基準。回復時成對還原盤點程式、版本紀錄和原先網頁，再核對下一次排程。
 
 ## 健康檢查與問題回報
 

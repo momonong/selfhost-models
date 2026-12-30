@@ -102,6 +102,7 @@ def inventory(tmp_path):
     spec.loader.exec_module(module)
     module.ROOT = tmp_path
     module.ARCHITECTURE = tmp_path / "architecture.local.md"
+    module.INBOX = tmp_path / "inbox"
     return module
 
 
@@ -201,6 +202,91 @@ def test_publish_command_uses_host_lock_without_changing_versions(inventory, sta
     assert path.read_bytes() == draft.read_bytes() and path.stat().st_mode & 0o077 == 0
     with pytest.raises(SystemExit, match="已更新"):
         inventory.main()
+
+
+@pytest.fixture
+def edit(inventory, station_record):
+    path, text = station_record
+    path.write_text(text.replace("2026-12-20", "2020-01-01"), encoding="utf-8")
+    return dict(id="a"*16, revision=inventory.architecture(path)["revision"], table="services", action="add",
+                index=None, values=["測試服務", "demo", "示例", "/demo", "站內"], share_confirmed=False,
+                service="測試服務", location="/demo", version="demo-v1", owner="研究組", reason="測試",
+                verification="合成驗證成功")
+
+
+def test_edit_history_covers_add_move_version_and_remove(inventory, edit):
+    path = inventory.ARCHITECTURE
+    old = inventory.architecture(path)
+    revision = inventory.apply_edit(edit)
+    first = inventory.architecture(path)
+    assert first["revision"] == revision and first["services"] == old["services"] + [edit["values"]]
+    assert first["changes"][:-1] == old["changes"]
+    assert first["changes"][-1][1] == "研究組" and "測試服務" in first["changes"][-1][2]
+    assert "demo-v1" in first["changes"][-1][2] and "合成驗證成功" in first["changes"][-1][3]
+    assert inventory.apply_edit(edit) == revision  # crash after publishing, before receipt
+    with pytest.raises(ValueError, match="已更新"):
+        inventory.apply_edit(dict(edit, id="1"*16))
+    update = dict(edit, id="b"*16, revision=revision, action="update", index=len(old["services"]),
+                  values=edit["values"][:3]+["/moved", "可分享"], location="/moved", share_confirmed=True)
+    moved = inventory.apply_edit(update)
+    change = inventory.architecture(path)["changes"][-1][2]
+    assert "/demo → /moved" in change and "站內 → 可分享" in change
+    version = inventory.apply_edit(dict(update, revision=moved, id="c"*16, version="demo-v2", share_confirmed=False))
+    assert "架構欄位未變" in inventory.architecture(path)["changes"][-1][2]
+    inventory.apply_edit(dict(update, revision=version, id="d"*16, action="remove", values=[]))
+    final = inventory.architecture(path)
+    assert final["services"] == old["services"] and final["changes"][:-3] == first["changes"]
+    assert "/moved" in final["changes"][-1][2] and "移除" in final["changes"][-1][2]
+    assert not (inventory.ROOT / "versions.json").exists()
+
+
+@pytest.mark.parametrize("bad", [
+    dict(table="changes"), dict(index=-1, action="remove", values=[]),
+    dict(index=True, action="remove", values=[]), dict(table=[]), dict(owner="| 2026-12-30 |"),
+    dict(reason="x\n## 變更紀錄"), dict(verification="password=bad"), dict(version="x"*400),
+    dict(values=["x", "cball-selfhost", "x", "-", "站內"]),
+    dict(values=["x", "demo", "x", "-", "可分享"]),
+    dict(values=["x", "demo", "10.1.2.3", "-", "可分享"], share_confirmed=True),
+    dict(table="repos", values=["x", "../", "main", "x", "-", "站內"]), dict(path="../anything"),
+])
+def test_untrusted_edit_cannot_replace_history_or_inject_fields(inventory, edit, bad):
+    before = inventory.ARCHITECTURE.read_bytes()
+    with pytest.raises(ValueError):
+        inventory.apply_edit(dict(edit, **bad))
+    assert before == inventory.ARCHITECTURE.read_bytes()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux host file types and permission checks")
+def test_untrusted_inbox_and_recovery(inventory, edit):
+    folder = inventory.INBOX
+    pending = folder / "request.json"
+    disabled = {"edit_ready": False}
+    before = inventory.ARCHITECTURE.read_bytes()
+    assert inventory.process_edit(consume=True) == disabled
+    folder.mkdir(mode=0o700)
+    folder.chmod(0o755)
+    assert inventory.process_edit(consume=True) == disabled
+    folder.chmod(0o700)
+    assert inventory.process_edit(consume=True) == {"edit_ready": True}
+    pending.symlink_to(inventory.ARCHITECTURE)
+    assert inventory.process_edit(consume=True) == disabled
+    pending.unlink()
+    inventory.os.mkfifo(pending)
+    assert inventory.process_edit(consume=True) == disabled
+    pending.unlink()
+    for invalid in (b"x"*16385, b"{", b"[]", b'{"id":2}'):
+        pending.write_bytes(invalid)
+        assert inventory.process_edit(consume=True) == disabled
+    pending.write_text(json.dumps(dict(edit, owner="invalid|row")))
+    assert inventory.process_edit(consume=True)["edit_receipt"]["state"] == "rejected"
+    assert inventory.ARCHITECTURE.read_bytes() == before
+    pending.write_text(json.dumps(dict(edit, id="b"*16)))
+    assert inventory.process_edit(consume=False) == {"edit_ready": True}
+    assert inventory.ARCHITECTURE.read_bytes() == before
+    result = inventory.process_edit(consume=True)
+    assert result["edit_receipt"]["state"] == "applied"
+    assert inventory.process_edit(consume=False) == result == inventory.process_edit(consume=True)
+    assert inventory.ARCHITECTURE.stat().st_mode & 0o077 == 0
 
 
 def test_display_versions_are_optional_private_and_per_model_id(registry):

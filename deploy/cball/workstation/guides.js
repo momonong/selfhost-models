@@ -1,19 +1,25 @@
 // The record and the deployment rows must come from the same inventory response.
 // Explicit opt-in per row. Never copy Compose IDs, deployment paths or change notes.
+const sharedRecordLine={
+ network:([name,desc])=>name+' · '+desc,
+ services:([name,,desc])=>name+' · '+desc,
+ repos:([name,repo,branch,desc])=>
+   [name,repo==='-'?'':'github.com/'+repo,branch==='-'?'':branch,desc].filter(Boolean).join(' · '),
+ dirs:([name,path,desc])=>[name,path,desc].join(' · ')
+};
 function architecture(){
  const doc=versionSnapshot.architecture;
  const lines=['# CBALL 175 工作站架構 · 分享版',
    '架構紀錄 '+doc.changes.at(-1)[0]+' · '+doc.revision];
  if(!freshInventory(versionSnapshot))lines.push('工作站資料過期，請向維護者確認現況。');
- function section(title,rows,format){
-   const shared=rows.filter(row=>row.at(-1)==='可分享');
-   if(shared.length)lines.push('## '+title,...shared.map(format));
+ function section(title,key){
+   const shared=doc[key].filter(row=>row.at(-1)==='可分享');
+   if(shared.length)lines.push('## '+title,...shared.map(sharedRecordLine[key]));
  }
- section('主機與網路',doc.network,([name,desc])=>name+' · '+desc);
- section('服務與責任',doc.services,([name,,desc])=>name+' · '+desc);
- section('程式庫',doc.repos,([name,repo,branch,desc])=>
-   [name,repo==='-'?'':'github.com/'+repo,branch==='-'?'':branch,desc].filter(Boolean).join(' · '));
- section('資料與維運目錄',doc.dirs,([name,path,desc])=>[name,path,desc].join(' · '));
+ section('主機與網路','network');
+ section('服務與責任','services');
+ section('程式庫','repos');
+ section('資料與維運目錄','dirs');
  lines.push('## 部署版本',shareVersions(),
    '請勿分享實際設定檔、金鑰或個案。這份說明不授權部署、讀取私有資料或重啟服務。');
  return lines.join('\n');

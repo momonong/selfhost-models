@@ -1,6 +1,6 @@
 """Publish the workstation record, scoped project counts and verified runtime facts."""
 import copy
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import http.client
 import json
@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 TARGET = Path('/data/services/selfhost/status')
+INBOX = TARGET.parent / 'architecture-inbox'
 ARCHITECTURE = Path(__file__).with_name('architecture.local.md')
 MONITORED = ('cball-live-175', 'cball-selfhost')
 SERVICES = set('backend core whisper llm-server frontend db edge lexilight_backend cball-gateway asr llm llama portal proxy'.split())
@@ -112,8 +113,13 @@ def architecture(path):
 
 
 def publish_record(base, draft):
+    return publish_bytes(base, read_record(draft))
+
+
+def publish_bytes(base, raw):
     """Called under monitor.lock. Install the exact bytes that passed validation."""
-    raw = read_record(draft)
+    if len(raw) > 65536:
+        raise ValueError('文件超過 64 KiB，請聯絡維護者整理文件。')
     record = parse_record(raw)
     if ARCHITECTURE.exists() or ARCHITECTURE.is_symlink():
         current = architecture(ARCHITECTURE)
@@ -135,6 +141,102 @@ def publish_record(base, draft):
         Path(f.name).unlink(missing_ok=True)
         raise
     return record
+
+
+def markdown(doc):
+    lines = ['# CBALL 175 工作站架構']
+    for title, (key, columns) in TABLES.items():
+        header = columns.split()
+        if key == 'services':
+            header[1] = 'Compose 專案'
+        lines.extend(['', '## ' + title, ''])
+        for row in (header, ['---'] * len(header), *doc[key]):
+            lines.append('| ' + ' | '.join(row) + ' |')
+    return ('\n'.join(lines) + '\n').encode()
+
+
+def apply_edit(req):
+    """The portal controls fields only. Paths, Markdown, dates and history belong to the host."""
+    doc = architecture(ARCHITECTURE)
+    marker = ' [#' + req['id'] + ']'
+    if doc['changes'][-1][3].endswith(marker):
+        return doc['revision']  # Recovered after replace but before saving the receipt.
+    if set(req) != {'id', 'revision', 'table', 'index', 'action', 'values', 'owner', 'share_confirmed',
+                    'service', 'location', 'version', 'reason', 'verification'}:
+        raise ValueError('請核對表單欄位。')
+    if req['revision'] != doc['revision']:
+        raise ValueError('架構已更新，請比對最新版後重新登記。')
+    tables = {key: fields.split() for key, fields in TABLES.values() if key != 'changes'}
+    table, action, idx, values = req['table'], req['action'], req['index'], req['values']
+    if not isinstance(table, str) or table not in tables or action not in ('add', 'update', 'remove'):
+        raise ValueError('請選擇架構項目。')
+    rows, labels = doc[table], tables[table]
+    if (not isinstance(values, list) or len(values) != (0 if action == 'remove' else len(labels))
+            or (action == 'add' and idx is not None)
+            or (action != 'add' and (type(idx) is not int or not 0 <= idx < len(rows)))):
+        raise ValueError('請核對項目與欄位數量。')
+    for value in [*values, *(req[k] for k in ('owner', 'service', 'location', 'version', 'reason', 'verification'))]:
+        if (not isinstance(value, str) or not value or value != value.strip() or not value.isprintable()
+                or '|' in value or len(value) > 400):
+            raise ValueError('欄位需填妥且限單行 400 字，不可含直線符號。')
+    if (values and values[-1] == '可分享' and (action == 'add' or rows[idx] != values)
+            and req['share_confirmed'] is not True):
+        raise ValueError('請先確認本列是否適合分享。')
+    if action == 'add':
+        rows.append(values)
+        change = '新增' + labels[0] + ' ' + '、'.join(values)
+    elif action == 'remove':
+        change = '移除' + labels[0] + ' ' + '、'.join(rows.pop(idx))
+    else:
+        before = rows[idx]
+        diff = [f'{k} {a} → {b}' for k, a, b in zip(labels, before, values) if a != b]
+        change = before[0] + ' · ' + ('、'.join(diff) or '登記版本，架構欄位未變')
+        rows[idx] = values
+    summary = f"{req['service']} · {req['version']} · {req['location']}。{change}。原因：{req['reason']}"
+    if len(summary) > 400 or len(req['verification'] + marker) > 400:
+        raise ValueError('變更摘要或驗證結果超過 400 字，請縮短內容或分次修改。')
+    today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+    doc['changes'].append([today, req['owner'], summary, req['verification'] + marker])
+    return publish_bytes(req['revision'], markdown(doc))['revision']
+
+
+def process_edit(*, consume):
+    """Run only under monitor.lock. A bad or missing inbox must not block the health report."""
+    try:
+        info = INBOX.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid():
+            return {'edit_ready': False}
+        try:
+            fd = os.open(INBOX / 'request.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            return {'edit_ready': True}
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError
+            raw = stream.read(16385)
+        if len(raw) > 16384:
+            raise ValueError
+        req = json.loads(raw)
+        if not isinstance(req, dict) or not re.fullmatch('[0-9a-f]{16}', req.get('id', '')):
+            raise ValueError
+        path = ROOT / 'architecture-result.json'
+        receipt = read(path) if path.exists() else {}
+        if not isinstance(receipt, dict):
+            raise ValueError
+        if receipt.get('id') != req['id']:
+            if not consume:
+                return {'edit_ready': True}
+            try:
+                receipt = dict(id=req['id'], state='applied', revision=apply_edit(req))
+            except UnicodeError:
+                receipt = dict(id=req['id'], state='rejected', error='請檢查 UTF-8 編碼。')
+            except ValueError as exc:
+                receipt = dict(id=req['id'], state='rejected', error=str(exc))
+            save(path, receipt)
+        return dict(edit_ready=True, edit_receipt=receipt)
+    except (OSError, ValueError, TypeError, RecursionError):
+        return {'edit_ready': False}
 
 
 def run(*args):
@@ -484,6 +586,10 @@ def update(request, *, release):
         if PAGE not in files:
             raise ValueError('workspace binding missing')
         files[PAGE] = workspace['page']
+        if 'portal' in workspace:
+            if '/portal/portal.py' not in files or not DIGEST.fullmatch(workspace['portal']):
+                raise ValueError('invalid portal binding or digest')
+            files['/portal/portal.py'] = workspace['portal']
         public = dict(sha=workspace['sha'], time=workspace['time'], failed=False, against=workspace['sha'])
         spec[PUB]['ref'] = public
     else:
@@ -494,6 +600,7 @@ def update(request, *, release):
         if public.get('against') != spec[PUB]['revision']:
             public = spec[PUB].get('ref', {})
     report = collect()
+    report.update(process_edit(consume=False))
     report['versions'] = checked = versions(spec, public)
     if (any(checked[PRIV]['components'][role]['state'] != 'verified' for role in images)
             or (workspace and checked[PUB]['state'] != 'verified')):
@@ -552,7 +659,11 @@ def main():
             print('NeuroAI automatic check:', mode[1])
         elif not mode:
             spec = read(path)
+            if INBOX.exists() and run('findmnt', '-M', '/data', '-no', 'SOURCE') != '/dev/nvme0n1p1':
+                raise RuntimeError('unexpected data mount')
+            edits = process_edit(consume=True)
             report = collect()
+            report.update(edits)
             report['versions'] = versions(spec, public_ref(spec[PUB]['revision']), private_ref(spec))
             save(TARGET / 'inventory.json', report)
         else:

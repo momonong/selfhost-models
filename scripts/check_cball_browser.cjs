@@ -32,6 +32,7 @@ async function check(browser) {
   page.setDefaultTimeout(8500);
   const errors = [], calls = [];
   let mode = 'ok', probes = 0;
+  let recordEdit={state:'idle'}, submission;
   const management = {models:[voice.id,text.id],keys:[],revision:1,
     tags:{[voice.id]:[['Research','Alex'],['Teaching','Casey']]}};
   const marker = 'Fixture only <b>PRIVATE_NOTE</b>';
@@ -81,7 +82,15 @@ async function check(browser) {
       return send({data:management});
     }
     if (p === '/selfhost/inventory' && mode==='no-report') return send({},503);
+    if (p === '/selfhost/inventory' && req.method()==='POST') {
+      assert.equal(req.headers()['content-type'],'application/json');
+      submission=req.postDataJSON();
+      assert.equal(submission.revision,record.revision);
+      recordEdit={state:'pending',id:'a'.repeat(16)};
+      return send(recordEdit,202);
+    }
     if (p === '/selfhost/inventory') return send({
+      edit:recordEdit,
       architecture:mode==='bad-record'?{state:'unavailable'}:record,
       time:Date.now()/1000 - (mode==='old' ? 500 : 0), projects:{'cball-selfhost':[6,6]},
       images:Object.fromEntries(['asr','llm','llama','cball-gateway','portal','proxy'].map(k=>['cball-selfhost/'+k,['sample','running']])),
@@ -329,9 +338,81 @@ async function check(browser) {
   assert.equal(await page.locator('#network b').filter({hasText:'PRIVATE_MARKER'}).count(),0);
   await click('copyOps');
   assert.equal(await copied(),refreshed);
+  const recordDialog=page.locator('#recordDialog');
+  const inspectEditor=async name=>{
+    for(const width of [1440,390,320]){
+      await page.setViewportSize({width,height:width===1440?900:844});
+      assert.ok(await recordDialog.evaluate(el=>el.scrollWidth<=el.clientWidth),'record form overflow '+width);
+      if(process.env.CBALL_SCREENSHOTS && width>320)
+        await recordDialog.screenshot({path:path.join(process.env.CBALL_SCREENSHOTS,name+'-'+width+'.png')});
+    }
+    await page.setViewportSize({width:1440,height:900});
+  };
+  await click('editRecord');
+  await page.selectOption('#recordItem','new');
+  assert.equal(await page.locator('#recordValues select').inputValue(),'站內');
+  await page.selectOption('#recordItem',String(record.services.length-1));
+  const description=page.locator('#recordValues input').nth(2);
+  await description.fill('/new-location/');
+  await page.evaluate(()=>window.minuteTick());
+  await wait('#groups','/new-test/');
+  assert.equal(await description.inputValue(),'/new-location/');
+  await inspectEditor('station-fields');
+  await click('recordNext');
+  await wait('#recordDiff','/new-test/');
+  await wait('#recordDiff','/new-location/');
+  await click('recordBack');
+  await page.locator('#recordValues input').nth(3).fill('/private/updated');
+  await click('recordNext');
+  assert.equal(await page.inputValue('#changeLocation'),'/private/updated');
+  assert.equal(await page.textContent('#sharePreview'),'New service · /new-location/');
+  await page.fill('#changeVersion','demo-2');
+  await page.fill('#changeReason','Internal note');
+  await page.fill('#changeVerification','Test passed');
+  await page.fill('#changeOwner','Fixture');
+  await click('recordNext');
+  assert.equal(submission,undefined);
+  await page.check('#confirmShare');
+  await inspectEditor('station-review');
+  await click('recordNext');
+  await wait('#editStatus','等待主機寫入');
+  assert.ok(await page.isDisabled('#editRecord'));
+  assert.deepEqual(submission,{table:'services',action:'update',index:record.services.length-1,
+    revision:record.revision,values:['New service','demo','/new-location/','/private/updated','可分享'],
+    share_confirmed:true,service:'New service',location:'/private/updated',version:'demo-2',owner:'Fixture',
+    reason:'Internal note',verification:'Test passed'});
+  await click('copyOps');
+  assert.equal(await copied(),refreshed);
+  recordEdit={...recordEdit,state:'rejected',error:'請修正'};
+  await click('reloadOps');
+  await wait('#editStatus','請修正');
+  await click('editRecord');
+  assert.equal(await page.inputValue('#changeOwner'),'Fixture');
+  await click('recordNext');
+  await wait('#editStatus','等待主機寫入');
+  record.services[submission.index]=submission.values;
+  record.revision='abcd56789abc';
+  recordEdit={...recordEdit,state:'applied',revision:record.revision};
+  await click('reloadOps');
+  await wait('#editStatus','已寫入');
+  await wait('#groups','/new-location/');
+  await click('copyOps');
+  assert.match(await copied(),/\/new-location\//);
+  assert.doesNotMatch(await copied(),/Internal note|\/private\/updated/);
+  await click('editRecord');
+  await page.selectOption('#recordTable','dirs');
+  await page.check('#removeRecord');
+  await click('recordNext');
+  await wait('#recordDiff','移除');
+  record.revision='bbcd56789abc';
+  await page.evaluate(()=>window.minuteTick());
+  await wait('#recordError','架構已更新');
+  await page.keyboard.press('Escape');
+  console.log('PASS station edit, diff, share confirmation, stale drafts, receipt and 3 widths');
   mode='bad-record';
   await page.evaluate(()=>window.minuteTick());
   await wait('#recordStamp','無法讀取');
+  assert.ok(await page.isDisabled('#editRecord'));
   assert.ok(await page.locator('#copyOps').isDisabled());
   assert.equal(await page.locator('#groups').textContent(),'');
   assert.match(await page.locator('#gpu').innerText(),/18000/);
