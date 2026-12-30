@@ -1,5 +1,6 @@
-"""Publish only fixed project names, image identities and aggregate health."""
+"""Publish the workstation record, scoped project counts and verified runtime facts."""
 import copy
+from datetime import date
 import hashlib
 import http.client
 import json
@@ -16,9 +17,124 @@ import time
 from pathlib import Path
 
 TARGET = Path('/data/services/selfhost/status')
-PROJECTS = ['cball-live-175', 'cball-selfhost', 'ad_system', 'ad_village',
-            'ai-dialogue', 'cball-trial-175', 'cball-standby-175']
+ARCHITECTURE = Path(__file__).with_name('architecture.local.md')
+MONITORED = ('cball-live-175', 'cball-selfhost')
 SERVICES = set('backend core whisper llm-server frontend db edge lexilight_backend cball-gateway asr llm llama portal proxy'.split())
+
+# Restricted Markdown tables. Never interpret links, HTML, commands or file references.
+TABLES = {
+    '主機與網路': ('network', '項目 說明 範圍'),
+    '服務與部署位置': ('services', '服務 Compose專案 說明 部署位置 範圍'),
+    '程式庫與部署目錄': ('repos', '系統 GitHub 分支 說明 部署目錄 範圍'),
+    '資料與維運目錄': ('dirs', '用途 目錄 說明 範圍'),
+    '變更紀錄': ('changes', '日期 維護組 變更 驗證'),
+}
+
+
+def read_record(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('請提供一般檔案')
+    with path.open('rb') as stream:
+        raw = stream.read(65537)
+    if len(raw) > 65536:
+        raise ValueError('文件超過 64 KiB')
+    return raw
+
+
+def parse_record(raw):
+    lines = raw.decode('utf-8-sig').splitlines()
+    if not lines or lines[0].strip() != '# CBALL 175 工作站架構':
+        raise ValueError('請保留範本標題')
+    tables, projects = {}, set()
+    key = None
+    for number, line in enumerate(lines[1:], 2):
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith('## ') and line[3:] in TABLES:
+            key, columns = TABLES[line[3:]]
+            if key in tables:
+                raise ValueError(f'第 {number} 行的章節重複')
+            tables[key] = []
+            header = columns.split()
+            stage = 0
+            continue
+        if not key or not line.startswith('|') or not line.endswith('|'):
+            raise ValueError(f'第 {number} 行應為範本章節或表格列')
+        cells = [cell.strip() for cell in line[1:-1].split('|')]
+        if len(cells) != len(header) or not all(cells):
+            raise ValueError(f'第 {number} 行欄位數有誤或留白')
+        if stage == 0:
+            if [v.replace(' ', '') for v in cells] != header:
+                raise ValueError(f'第 {number} 行請保留範本欄名與順序')
+            stage = 1
+            continue
+        if stage == 1:
+            if not all(re.fullmatch(':?-{3,}:?', v) for v in cells):
+                raise ValueError(f'第 {number} 行應為表格分隔線')
+            stage = 2
+            continue
+        if (any(len(v) > 400 or not v.isprintable() for v in cells) or '@@' in line
+                or re.search(r'(?i)bearer\s+\S+|-----BEGIN |(?:password|token|api[_-]?key|cookie)\s*[:=]', line)):
+            raise ValueError(f'第 {number} 行請檢查長度、未填代號或敏感資訊')
+        if key != 'changes':
+            if cells[-1] not in ('可分享', '站內'):
+                raise ValueError(f'第 {number} 行請指定站內或可分享')
+            if cells[-1] == '可分享' and re.search(r'(?i)(?:[0-9]{1,3}\.){3}[0-9]{1,3}|https?://[^/ ]+@', line):
+                raise ValueError(f'第 {number} 行請移除 IP 或帳號')
+        if key == 'services' and cells[1] != '-':
+            project = cells[1]
+            if not re.fullmatch('[a-z0-9][a-z0-9_-]{0,99}', project) or project in projects:
+                raise ValueError(f'第 {number} 行 Compose 專案有誤或重複')
+            projects.add(project)
+        if key == 'repos':
+            repo, branch = cells[1:3]
+            if repo != '-' and not re.fullmatch(r'[\w-]+/[\w-][\w.-]*', repo, re.ASCII):
+                raise ValueError(f'第 {number} 行 GitHub 請填 owner/repo')
+            if not re.fullmatch(r'[\w./-]+', branch, re.ASCII) or '..' in branch or branch.startswith('/'):
+                raise ValueError(f'第 {number} 行分支格式有誤')
+        if key == 'changes':
+            try:
+                stamp = date.fromisoformat(cells[0])
+            except ValueError:
+                raise ValueError(f'第 {number} 行日期應為 YYYY-MM-DD') from None
+            if (stamp.isoformat() != cells[0] or '-' in cells
+                    or (tables[key] and cells[0] < tables[key][-1][0])):
+                raise ValueError(f'第 {number} 行請依日期先後填妥變更紀錄')
+        tables[key].append(cells)
+    if not all(tables.get(name) for name, _ in TABLES.values()):
+        raise ValueError('請保留五張表，每張至少一列資料')
+    return dict(state='ok', revision=hashlib.sha256(raw).hexdigest()[:12], **tables)
+
+
+def architecture(path):
+    return parse_record(read_record(path))
+
+
+def publish_record(base, draft):
+    """Called under monitor.lock. Install the exact bytes that passed validation."""
+    raw = read_record(draft)
+    record = parse_record(raw)
+    if ARCHITECTURE.exists() or ARCHITECTURE.is_symlink():
+        current = architecture(ARCHITECTURE)
+        if base != current['revision']:
+            raise ValueError('架構紀錄已更新，請用最新版重新整合草稿。')
+        history = current['changes']
+        if record['changes'][:len(history)] != history or len(record['changes']) <= len(history):
+            raise ValueError('請保留既有變更紀錄並在末尾新增一列。')
+    elif base != 'new':
+        raise ValueError('找不到原本的架構紀錄，請先核對站點。')
+    f = tempfile.NamedTemporaryFile('wb', dir=ARCHITECTURE.parent, delete=False)
+    try:
+        with f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(f.name, ARCHITECTURE)
+    except BaseException:
+        Path(f.name).unlink(missing_ok=True)
+        raise
+    return record
 
 
 def run(*args):
@@ -28,7 +144,15 @@ def run(*args):
 def collect():
     assert run('findmnt', '-M', '/data', '-no', 'SOURCE') == '/dev/nvme0n1p1'
     fmt = '{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.service"}}|{{.State}}|{{.ID}}'
-    stats = {k: [0, 0] for k in PROJECTS}
+    # A broken document must not interrupt health checks or version verification.
+    stats = {k: [0, 0] for k in MONITORED}
+    try:
+        record = architecture(ARCHITECTURE)
+        for _, project, *_ in record['services']:
+            if project != '-':
+                stats[project] = [0, 0]
+    except (OSError, ValueError):
+        record = {'state': 'unavailable'}
     images = {}
     for row in run('docker','ps','-a','--format',fmt).splitlines():
         project, name, state, cid = row.split('|')
@@ -36,7 +160,7 @@ def collect():
             continue
         stats[project][0] += int(state == 'running')
         stats[project][1] += 1
-        if project in PROJECTS[:2] and name in SERVICES:
+        if project in MONITORED and name in SERVICES:
             image, health = run('docker','inspect','--format',
                                 '{{.Image}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}', cid).split('|')
             if re.fullmatch('sha256:[a-f0-9]{64}', image):
@@ -51,7 +175,7 @@ def collect():
     except (subprocess.SubprocessError, ValueError, IndexError, OSError):
         pass
     disk = shutil.disk_usage('/data')
-    return dict(time=int(time.time()), projects=stats, images=images, gpu=gpu,
+    return dict(time=int(time.time()), projects=stats, images=images, gpu=gpu, architecture=record,
                 disk=[round(disk.used / 2**30), round(disk.total / 2**30)])
 
 
@@ -384,9 +508,26 @@ def update(request, *, release):
 
 
 def main():
+    mode = sys.argv[1:]
+    if mode[:1] in (['--check-architecture'], ['--publish-architecture']):
+        try:
+            if mode[0] == '--check-architecture' and len(mode) <= 2:
+                record = architecture(Path(mode[1]) if len(mode) == 2 else ARCHITECTURE)
+            elif mode[0] == '--publish-architecture' and len(mode) == 3 and sys.platform == 'linux':
+                import fcntl
+                with (ROOT / 'monitor.lock').open('a') as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    record = publish_record(mode[1], Path(mode[2]))
+            else:
+                raise SystemExit('expected --check-architecture [FILE] or --publish-architecture REV FILE (Linux)')
+        except (OSError, UnicodeError):
+            raise SystemExit('無法讀寫架構文件，請檢查檔案、權限及 UTF-8 編碼。') from None
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
+        print('OK', record['revision'], record['changes'][-1][0])
+        return
     import fcntl  # host only; the client can also run on Windows
     os.umask(0o077)
-    mode = sys.argv[1:]
     if not mode and not (ROOT / 'versions.json').exists():
         # A new station without an accepted baseline still publishes basic resources.
         save(TARGET / 'inventory.json', collect())

@@ -23,55 +23,84 @@ el('logout').onclick=async()=>{
  const r=await fetch('/selfhost/logout',{method:'POST',headers:authHeaders});
  if(r.ok)location.replace('/selfhost/');else alert('未能登出，請重試。');
 };
-const services={
- 'cball-live-175':['正式站','Nginx · /transcribe/ · /lexilight/','/data/infrastructure/standby-20261215/live.json'],
- 'cball-selfhost':['模型平台','/selfhost/ · 管理頁與推論服務','/data/infrastructure/selfhost/compose.json'],
- ad_system:['AD System','/ad_system/','@@ad_path@@'],
- ad_village:['AD Village','獨立部署','@@village_path@@'],
- 'ai-dialogue':['AI Dialogue','目錄與儲存庫待確認'],
- 'cball-trial-175':['整合測試','隔離的合成驗收環境','/data/backup-staging/migration-20261215/trial'],
- 'cball-standby-175':['預同步資料庫','備份用途，非正式寫入端']};
-function row(id,label,desc,path,status,kind){
+function row(id,label,desc,path,status,kind=''){
  const a=node('article',''),b=node('div',''),c=node('div',desc);
  b.append(node('b',label));
  if(status){const s=node('small',status);s.className=kind;b.append(s)}
- if(path)c.append(node('code',path));
+ if(path && path!=='-')c.append(node('code',path));
  a.append(b,c);el(id).append(a);
+ return c;
 }
-for(const [label,desc,path] of [
- ['入口','正式站與憑證續期設定','/data/infrastructure/nginx'],
- ['轉錄資料','影音、稿件與工作排程','/data/services/neuroai/live-20261215/data'],
- ['資料庫','PostgreSQL 正式叢集','/data/services/neuroai/pg-live-20261215'],
- ['LexiLight','圖譜及 PDF','/data/services/lexilight/live-20261215'],
- ['Selfhost','工作台狀態、權限及執行目錄','/data/services/selfhost'],
- ['模型','Selfhost 的 All19 與 Gemma 唯讀權重','/data/models'],
- ['快取','轉錄模型快取','/data/cache/neuroai'],
- ['備份','遷移備份與預同步紀錄','/data/backup-staging'],
- ['Docker','主機容器儲存區','/var/lib/docker']])row('dirs',label,desc,path);
+
+function renderRecord(data){
+ const doc=data?.architecture, valid=doc?.state==='ok';
+ const stamp=el('recordStamp');
+ for(const id of ['network','groups','dirs','repos','changes'])el(id).replaceChildren();
+ for(const id of ['lastChange','serviceSection','pathSection'])el(id).hidden=!valid;
+ stamp.className=valid?'':'warn';
+ stamp.textContent=valid?'架構紀錄 · '+doc.changes.at(-1)[0]+' · '+doc.revision:
+   '架構紀錄無法讀取，請檢查工作站上的文件。';
+ updateArchitectureGuide(valid);
+ if(!valid)return;
+ el('lastChange').textContent=doc.changes.at(-1)[2];
+ for(const [date,team,change,check] of [...doc.changes].reverse()){
+   row('changes',date,change,null,team).append(node('small','驗證 · '+check));
+ }
+ for(const [name,desc] of doc.network)row('network',name,desc);
+ for(const [name,key,desc,path] of doc.services){
+   const [n,total]=data.projects[key]||[];
+   if(total==null){row('groups',name,desc,path,key==='-'?'未盤點':key+' · —');continue}
+   const standby=key==='cball-live-175'?['whisper','llm-server'].filter(k=>data.images[key+'/'+k]?.[1]==='exited').length:0;
+   const status=key+' · '+n+' / '+total+(standby?'（含 '+standby+' 個已停用的舊模型）':'');
+   row('groups',name,desc,path,status,n+standby===total&&n?'ok':'warn');
+ }
+ for(const [name,repo,branch,desc,path] of doc.repos){
+   const body=row('repos',name,desc,path,branch==='-'?'':branch);
+   if(repo==='-')continue;
+   const a=node('a',repo);
+   a.href='https://github.com/'+repo+(branch==='-'?'':'/tree/'+branch);
+   a.target='_blank';
+   a.rel='noopener noreferrer';
+   body.prepend(a);
+ }
+ for(const [name,path,desc] of doc.dirs)row('dirs',name,desc,path);
+}
+
+let inventoryRequest=0;
 async function inventory(){
+ const request=++inventoryRequest;
  try{
- const r=await fetch('/selfhost/inventory',{headers:authHeaders,cache:'no-store'});
- if(r.status===401){location.replace('/selfhost/');return}
- if(!r.ok)throw Error();
- const d=await r.json(),old=Date.now()/1000-d.time>150;
- renderVersions(d);
- el('updated').textContent=(old?'資料已過期 · ':'每分鐘更新 · ')+new Date(d.time*1000).toLocaleString('zh-TW');
- el('updated').className=old?'warn':'';
- el('gpu').textContent=d.gpu?d.gpu.join(' / ')+' MiB':'暫時無法讀取';
- el('disk').textContent=d.disk?d.disk.join(' / ')+' GiB':'—';
- el('groups').replaceChildren();el('images').replaceChildren();
- for(const [key,[name,desc,path]] of Object.entries(services)){
- const [n,total]=d.projects[key]||[];
- if(total==null){row('groups',name,desc,path,key+' · —');continue}
- const standby=key==='cball-live-175'?['whisper','llm-server'].filter(k=>d.images[key+'/'+k]?.[1]==='exited').length:0;
- row('groups',name,desc,path,key+' · '+n+' / '+total+(standby?'（含 '+standby+' 個已停用的舊模型）':''),n+standby===total&&n?'ok':'warn');
+   const r=await fetch('/selfhost/inventory',{headers:authHeaders,cache:'no-store',signal:AbortSignal.timeout(15000)});
+   if(r.status===401){location.replace('/selfhost/');return}
+   if(!r.ok)throw Error();
+   const d=await r.json();
+   if(request!==inventoryRequest)return;
+   const old=!freshInventory(d);
+   renderVersions(d);
+   renderRecord(d);
+   el('updated').textContent=(old?'盤點已過期 · ':'主機盤點 · ')+new Date(d.time*1000).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'});
+   el('updated').className=old?'warn':'';
+   el('gpu').textContent=d.gpu?d.gpu.join(' / ')+' MiB':'暫時無法讀取';
+   el('disk').textContent=d.disk?d.disk.join(' / ')+' GiB':'—';
+   el('images').replaceChildren();
+   for(const [k,[image,status]] of Object.entries(d.images).sort()){
+     const standby=['cball-live-175/whisper','cball-live-175/llm-server'].includes(k)&&status==='exited';
+     row('images',k.split('/')[1],k.split('/')[0],image,standby?'已停用，保留回復':status,standby?'':(['running','healthy'].includes(status)?'ok':'warn'));
+   }
+ }catch{
+   if(request!==inventoryRequest)return;
+   renderVersions(null);
+   renderRecord(null);
+   el('images').replaceChildren();
+   el('gpu').textContent=el('disk').textContent='—';
+   el('updated').className='warn';
+   el('updated').textContent='盤點讀取失敗，請按「更新狀態」重試。';
  }
- for(const [k,[image,status]] of Object.entries(d.images).sort()){
- const standby=['cball-live-175/whisper','cball-live-175/llm-server'].includes(k)&&status==='exited';
- row('images',k.split('/')[1],k.split('/')[0],image,standby?'已停用，保留回復':status,standby?'':(['running','healthy'].includes(status)?'ok':'warn'));
- }
- }catch{renderVersions(null);el('updated').textContent='狀態讀取失敗，請重新整理。'}
+}
+function refreshInventory(){
+ if(!document.hidden&&(!el('station').hidden||!el('connect').hidden))inventory();
 }
 el('reloadOps').onclick=inventory;
-setInterval(()=>{if(!document.hidden&&!el('station').hidden)inventory()},60000);
+setInterval(refreshInventory,60000);
+document.addEventListener('visibilitychange',refreshInventory);
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});

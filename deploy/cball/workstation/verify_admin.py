@@ -13,8 +13,8 @@ import registry
 
 if not __debug__:
     raise RuntimeError('Run the workstation check with Python assertions enabled')
-assert all(Path(d).is_mount() for d in ['/auth','/registry','/run/cball'])
-assert not ACCOUNT.exists() and not registry.FILE.exists()
+assert all(Path(d).is_mount() for d in ['/auth','/registry','/run/cball','/status'])
+assert not ACCOUNT.exists() and not registry.FILE.exists() and not Path('/status/inventory.json').exists()
 base=Path('/run/cball')
 models=['whisper-all19','gemma-3-12b-it']
 registry.save(registry.initial(models))
@@ -183,9 +183,15 @@ try:
                 time.sleep(0.05)
     check_proxy_limits()
     req('management',401)
+    req('inventory',401)
     req('studio/models',401)
     studio_upload(401)
     session=req('login',204,dict(user='test-user',password=pw))
+    req('inventory',401,origin='https://example.invalid')
+    for revision in ('first', 'second'):
+        report = {'architecture': {'revision': revision}}
+        Path('/status/inventory.json').write_text(json.dumps(report))
+        assert req('inventory') == report
     assert len(req('studio/models')['data'])==2
     # Match the health tab: a non-audio body must cross authorization, not reach inference.
     check = h.HTTPConnection('127.0.0.1', 18763, timeout=5)
@@ -249,6 +255,7 @@ try:
     req('v1/models',401,key=(base/'studio').read_text(),port=8000)
     req('logout',204,{})
     studio_upload(401)
+    req('inventory',401)
     req('management',401)
     print('PASS studio proxy limits, 4096/4097 bytes, 30s WAV, suggestion, auth, runtime mismatch, admin, tags, stale edit, key lifecycle, 403 model grants, private/public separation, logout')
 finally:

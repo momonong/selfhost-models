@@ -64,11 +64,25 @@ profile = here / 'site.local.json'
 if not profile.exists():
     profile = here / 'site.example.json'
 site = json.loads(profile.read_text(encoding='utf-8'))
-fields = set(re.findall(r'@@([a-z_]+)@@', html))
+# Seed the private record only on explicit first use. Routine page builds never
+# read or overwrite the lab's maintained document.
+seed = None
+if sys.argv[2:] == ['--init-architecture']:
+    seed = (here/'architecture.example.md').read_text(encoding='utf-8')
+elif sys.argv[2:]:
+    raise SystemExit('usage: build.py PAGE [--init-architecture]')
+fields = set(json.loads((here/'site.example.json').read_text(encoding='utf-8')))
 if not isinstance(site, dict) or set(site) != fields:
     raise ValueError('Station display fields must match site.example.json')
 for key, value in site.items():
     if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_/.-]{1,200}', value) or '..' in value:
         raise ValueError(f'Invalid station display field: {key}')
     html = html.replace('@@' + key + '@@', value)
+    if seed is not None:
+        seed = seed.replace('@@' + key + '@@', value)
+if '@@' in html or (seed is not None and '@@' in seed):
+    raise ValueError('Unresolved station display field')
+if seed is not None:
+    with (here/'architecture.local.md').open('x', encoding='utf-8', newline='\n') as output:
+        output.write(seed)
 (here/'workspace.html').write_text(html,encoding='utf-8')

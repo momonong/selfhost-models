@@ -56,7 +56,7 @@ def test_per_project_keys_and_labels(registry):
 
 
 def test_workstation_build_with_only_tracked_files(tmp_path):
-    for name in ("build.py", "site.example.json", "admin.js", "admin.html", "overview.js",
+    for name in ("build.py", "site.example.json", "architecture.example.md", "admin.js", "admin.html", "overview.js",
                  "overview.html", "workstation.css", "guides.js", "health.js", "versions.js", "check.wav"):
         shutil.copyfile(STATION / name, tmp_path / name)
     cmd = [sys.executable, "-B", "build.py", str(ROOT / "selfhost_models/cball_ui.html")]
@@ -64,7 +64,7 @@ def test_workstation_build_with_only_tracked_files(tmp_path):
     page = (tmp_path / "workspace.html").read_text(encoding="utf-8")
     assert "__CHECK_WAV__" not in page and 'id="checkFull"' in page
     assert "@@" not in page
-    assert "example/ad-system" in page
+    assert "example/ad-system" not in page and "cball-trial-175" not in page
     assert "/selfhost/management" in page and "/selfhost/studio" in page
     assert "模型 ID" in page and "專案" in page and "使用者" in page
     assert "已停用，保留回復" in page
@@ -79,12 +79,128 @@ def test_workstation_build_with_only_tracked_files(tmp_path):
     site["host"] = "test-workstation"
     override = tmp_path / "site.local.json"
     override.write_text(json.dumps(site), encoding="utf-8")
+    doc = tmp_path / "architecture.local.md"
+    assert not doc.exists()
+    subprocess.run([*cmd, "--init-architecture"], cwd=tmp_path, check=True)
+    assert "test-workstation" in doc.read_text(encoding="utf-8")
+    assert "test-workstation" not in (tmp_path / "workspace.html").read_text(encoding="utf-8")
+    subprocess.run([sys.executable, "-B", STATION / "inventory.py", "--check-architecture", doc], check=True)
+    doc.write_text("keep existing record", encoding="utf-8")
     subprocess.run(cmd, cwd=tmp_path, check=True)
-    assert "test-workstation" in (tmp_path / "workspace.html").read_text(encoding="utf-8")
+    assert subprocess.run([*cmd, "--init-architecture"], cwd=tmp_path, capture_output=True).returncode
+    assert doc.read_text(encoding="utf-8") == "keep existing record"
     site["host"] = "invalid field with spaces"
     override.write_text(json.dumps(site), encoding="utf-8")
     result = subprocess.run(cmd, cwd=tmp_path, capture_output=True)
     assert result.returncode != 0 and b"Invalid station display field" in result.stderr
+
+
+@pytest.fixture
+def inventory(tmp_path):
+    spec = importlib.util.spec_from_file_location("station_inventory", STATION / "inventory.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.ROOT = tmp_path
+    module.ARCHITECTURE = tmp_path / "architecture.local.md"
+    return module
+
+
+@pytest.fixture
+def station_record(tmp_path):
+    text = (STATION / "architecture.example.md").read_text(encoding="utf-8")
+    for key, value in json.loads((STATION / "site.example.json").read_bytes()).items():
+        text = text.replace("@@" + key + "@@", value)
+    path = tmp_path / "architecture.local.md"
+    path.write_text(text, encoding="utf-8")
+    return path, text
+
+
+def test_collector_rereads_record_without_exposing_other_projects(inventory, station_record, monkeypatch):
+    path, text = station_record
+    collect = inventory.collect
+
+    def run(*args):
+        if args[0] == "findmnt":
+            return "/dev/nvme0n1p1"
+        if args[0] == "nvidia-smi":
+            return "20,100"
+        if args[:2] == ("docker", "ps"):
+            return ("cball-selfhost|portal|running|1\nlab-demo|data|running|2\n"
+                    "lab-demo|web|exited|3\nother-private|db|running|4")
+        assert args[:2] == ("docker", "inspect") and args[-1] == "1"
+        return "sha256:" + "1" * 64 + "|healthy"
+
+    monkeypatch.setattr(inventory, "run", run)
+    usage = shutil.disk_usage(path)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: usage)
+    first = collect()
+    assert first["architecture"]["state"] == "ok" and "lab-demo" not in first["projects"]
+    second_text = text.replace("| AD Experiment | - |", "| New service | lab-demo |")
+    path.write_text(second_text + "\n| 2026-12-21 | Lab | Added service | Checked |\n", encoding="utf-8")
+    second = collect()
+    assert second["architecture"]["revision"] != first["architecture"]["revision"]
+    assert second["architecture"]["changes"][-1][2] == "Added service"
+    assert second["projects"]["lab-demo"] == [1, 2]
+    assert "other-private" not in json.dumps(second)
+    path.write_text("broken PRIVATE_MARKER", encoding="utf-8")
+    for _ in range(2):
+        report = collect()
+        assert report["architecture"] == {"state": "unavailable"}
+        assert "PRIVATE_MARKER" not in json.dumps(report) and "lab-demo" not in report["projects"]
+        assert report["images"]["cball-selfhost/portal"][1] == "healthy" and report["gpu"] == [20, 100]
+        path.unlink(missing_ok=True)
+    path.write_text(text, encoding="utf-8")
+    assert collect()["architecture"] == first["architecture"]
+
+
+@pytest.mark.parametrize("original,replacement", [
+    ("可分享", "公開"), ("ad_system", "cball-selfhost"), ("ad_system", "../path"),
+    ("RTX 5090", "位址為192.168.0.3的主機"), ("RTX 5090", "token=PRIVATE_MARKER"),
+    ("RTX 5090", "@@host@@"), ("RTX 5090", "two | cells"),
+    pytest.param("RTX 5090", "x" * 65537, id="oversized-record"),
+    ("2026-12-20", "2026-02-30"), ("## 變更紀錄", "## Notes"),
+    ("example/ad-system", "evil.example/../../path"),
+])
+def test_invalid_architecture_is_rejected(inventory, station_record, original, replacement):
+    path, text = station_record
+    assert original in text
+    path.write_text(text.replace(original, replacement), encoding="utf-8")
+    with pytest.raises(ValueError):
+        inventory.architecture(path)
+
+
+def test_publish_requires_current_revision_and_append_only_history(inventory, station_record, tmp_path):
+    path, text = station_record
+    draft = tmp_path / "draft.md"
+    path.rename(draft)
+    initial = inventory.publish_record("new", draft)
+    base = initial["revision"]
+    for content in ("bad", text.replace("RTX 5090", "GPU"), text.replace("2026-12-20", "2026-12-19")):
+        draft.write_text(content, encoding="utf-8")
+        with pytest.raises(ValueError):
+            inventory.publish_record(base, draft)
+        assert inventory.architecture(path) == initial
+    draft.write_text(text + "\n| 2026-12-21 | Lab | New service | Verified |\n", encoding="utf-8")
+    second = inventory.publish_record(base, draft)
+    assert path.read_bytes() == draft.read_bytes() and second["revision"] != base
+    for stale in (base, "new"):
+        with pytest.raises(ValueError, match="已更新"):
+            inventory.publish_record(stale, draft)
+    assert inventory.architecture(path) == second
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="host publication lock uses fcntl")
+def test_publish_command_uses_host_lock_without_changing_versions(inventory, station_record, tmp_path, monkeypatch):
+    path, text = station_record
+    base = inventory.architecture(path)["revision"]
+    draft = tmp_path / "change.md"
+    draft.write_text(text + "\n| 2026-12-21 | Lab | Added service | Verified |\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["inventory.py", "--publish-architecture", base, str(draft)])
+    inventory.main()
+    assert (tmp_path / "monitor.lock").exists() and not (tmp_path / "versions.json").exists()
+    assert path.read_bytes() == draft.read_bytes() and path.stat().st_mode & 0o077 == 0
+    with pytest.raises(SystemExit, match="已更新"):
+        inventory.main()
 
 
 def test_display_versions_are_optional_private_and_per_model_id(registry):

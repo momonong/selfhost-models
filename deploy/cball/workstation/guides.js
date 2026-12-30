@@ -1,15 +1,37 @@
-const architecture=()=>[
- '# CBALL 175 工作站架構 · 分享版',
- 'RTX 5090 / Docker Compose。路由器 TCP 80、443 → Nginx → 各服務。正式入口 https://cball.computing.ncku.edu.tw 。',
- '## 服務與責任',
- '/transcribe/ → NeuroAI Backend、Core、前端及 PostgreSQL。個案、媒體、排程、DER、校稿與匯出留在產品端。',
- '/selfhost/ → 管理工作台。/selfhost/v1 → 專案 Bearer API。NeuroAI 透過 Docker 私網呼叫 Selfhost 的 All19，提供轉錄與單段建議。Gemma 已接入，自動文字校稿維持關閉。舊版 Whisper 與 Gemma 已停用，僅保留回復用途。請以 GET /models 核對能力、版本和 ready。',
- '/lexilight/ → LexiLight。/ad_system/ → AD System。AD Experiment、AD Village 與 AI Dialogue 各自部署。請向維護者核對各服務現況。這份說明不授權新增部署、讀取私有資料或重啟。',
- '## Repo 與目錄',
- 'github.com/momonong/selfhost-models · cball · deploy/cball/workstation。github.com/@@neuroai_repo@@ · main。',
- shareVersions(),
- '/data/infrastructure/ 放置 nginx、selfhost、NeuroAI 部署設定與版本快照。/data/services/ 按 neuroai、lexilight、selfhost 區分狀態。/data/models/ 為唯讀模型權重。/data/cache/ 為快取。/data/backup-staging/ 含受限備份與仍在使用的部署檔，請勿清理。請勿分享實際設定檔、金鑰或個案。'
-].join('\n');
+// The record and the deployment rows must come from the same inventory response.
+// Explicit opt-in per row. Never copy Compose IDs, deployment paths or change notes.
+function architecture(){
+ const doc=versionSnapshot.architecture;
+ const lines=['# CBALL 175 工作站架構 · 分享版',
+   '架構紀錄 '+doc.changes.at(-1)[0]+' · '+doc.revision];
+ if(!freshInventory(versionSnapshot))lines.push('工作站資料過期，請向維護者確認現況。');
+ function section(title,rows,format){
+   const shared=rows.filter(row=>row.at(-1)==='可分享');
+   if(shared.length)lines.push('## '+title,...shared.map(format));
+ }
+ section('主機與網路',doc.network,([name,desc])=>name+' · '+desc);
+ section('服務與責任',doc.services,([name,,desc])=>name+' · '+desc);
+ section('程式庫',doc.repos,([name,repo,branch,desc])=>
+   [name,repo==='-'?'':'github.com/'+repo,branch==='-'?'':branch,desc].filter(Boolean).join(' · '));
+ section('資料與維運目錄',doc.dirs,([name,path,desc])=>[name,path,desc].join(' · '));
+ lines.push('## 部署版本',shareVersions(),
+   '請勿分享實際設定檔、金鑰或個案。這份說明不授權部署、讀取私有資料或重啟服務。');
+ return lines.join('\n');
+}
+
+function updateArchitectureGuide(available){
+ for(const button of [el('copyOps'),el('readArchitecture'),el('copyArchitecture')])button.disabled=!available;
+ el('architectureHint').textContent=available?'服務分工、程式庫與目錄 · '+versionSnapshot.architecture.revision:
+   '架構紀錄無法讀取，請到「工作站架構」更新狀態。';
+ if(!el('docDialog').open||el('docTitle').textContent!=='工作站架構')return;
+ const text=available?architecture():'架構紀錄無法讀取，請關閉後重試。';
+ if(el('docText').value===text)return;
+ const position=el('docPreview').scrollTop;
+ writeDoc('工作站架構',text);
+ el('docPreview').scrollTop=position;
+ el('again').disabled=!available;
+ el('docStatus').textContent=available?'架構紀錄或版本已更新。':'';
+}
 
 // The project API and the studio have different credentials. The examples use
 // only the public API, even when the page is previewed from a local file.
@@ -156,6 +178,13 @@ for (const [name, hint, make] of [
   const copy = actionButton('複製給 AI', null, 'guide-copy');
   read.setAttribute('aria-label', '閱讀「' + name + '」');
   copy.setAttribute('aria-label', '複製「' + name + '」給 AI');
+  if(make===architecture){
+    read.id='readArchitecture';
+    copy.id='copyArchitecture';
+    read.disabled=copy.disabled=true;
+    intro.lastChild.id='architectureHint';
+    intro.lastChild.textContent='正在讀取架構紀錄…';
+  }
   enableGuideCopy(copy, name, make);
   tools.append(read, copy);
   item.append(intro, tools);

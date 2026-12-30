@@ -9,9 +9,13 @@ let versionSnapshot = null;
 function versionPin(value) {
   return typeof value === 'string' && /^[a-f0-9]{40}$/.test(value) ? value : '';
 }
+function freshInventory(data) {
+  const now = Date.now()/1000;
+  return Number.isFinite(data?.time) && data.time <= now+30 && now-data.time <= 150;
+}
 function versionRows() {
   const data = versionSnapshot, now = Date.now()/1000;
-  const fresh = Number.isFinite(data?.time) && data.time <= now+30 && now-data.time <= 150;
+  const fresh = freshInventory(data);
   return versionServices.map(([key, name])=>{
     const product = key !== 'selfhost';
     const repo = product ? '@@neuroai_repo@@' : 'momonong/selfhost-models';

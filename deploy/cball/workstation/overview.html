@@ -17,7 +17,7 @@
 <span class="status" id="state" role="status" data-for="lab">尚未連線</span>
 <button data-for="labels" hidden id="newLabel" disabled class="primary">新增標籤</button>
 <button data-for="keys" hidden id="newKey" disabled class="primary">建立 API Key</button>
-<div data-for="station" hidden class="tools"><button id="reloadOps">更新狀態</button><button class="primary" id="copyOps">複製架構給 AI</button></div>
+<div data-for="station" hidden class="tools"><button id="reloadOps">更新狀態</button><button class="primary" id="copyOps" disabled>複製架構給 AI</button></div>
 </div>
 <div role="status" id="notice"></div>
 <section id="health" class="panel" hidden aria-busy="false" aria-label="工作台健康檢查">
@@ -35,8 +35,18 @@
   </div>
 </section>
 <section id="station" class="panel" hidden>
-<p>分享版包括服務、Repo、目錄與網路拓樸，省略內網 IP、成員、金鑰與個案。</p>
-<p id="updated" role="status">讀取中…</p>
+<div class="station-stamps">
+  <span id="recordStamp" role="status">正在讀取架構紀錄…</span>
+  <span id="updated" role="status">正在讀取主機盤點…</span>
+</div>
+<p id="lastChange" hidden></p>
+<details class="record-help">
+  <summary>變更紀錄與填寫方式</summary>
+  <p>調整服務後，請更新 <code>/data/infrastructure/selfhost/architecture.local.md</code> 的現況表，並在最後一張表追加日期、維護組、變更與驗證結果。請維護者核對後套用，主機每分鐘讀取一次。</p>
+  <p>分享版只含標為「可分享」的內容與部署版本。變更紀錄、Compose 名稱及部署位置留在站內。</p>
+  <div id="changes"></div>
+</details>
+<div id="network"></div>
 <h2 id="revHeading">部署版本</h2>
 <table class="versions175" aria-labelledby="revHeading">
 <thead><tr><th scope="col">服務</th><th scope="col">分支</th><th scope="col">部署版本</th><th scope="col">GitHub 版本</th><th scope="col">核對結果</th><th scope="col">GitHub 核對時間（台灣）</th></tr></thead>
@@ -48,13 +58,13 @@
 <p><b>版本紀錄過期</b>　請檢查工作站排程、網路與 GitHub 讀取權限。上方「更新狀態」只重讀工作站最新盤點。</p>
 </details>
 <div class="metric"><div><small>GPU 記憶體 · 使用 / 總量</small><strong id="gpu">—</strong></div><div><small>SSD /data · 使用 / 總量</small><strong id="disk">—</strong></div></div>
-<h2>服務與部署位置</h2><p>工作站 175 搭載 RTX 5090。外部 TCP 80、443 由路由器轉至 @@host@@ 的 Nginx。下方數字為運行中容器數與總數。</p>
+<div id="serviceSection" hidden>
+<h2>服務與部署位置</h2><p>容器數顯示運行中數量與總數。未指定 Compose 專案的服務只列說明。</p>
 <div id="groups"></div>
+</div>
 <details><summary>容器狀態與映像 ID</summary><div id="images"></div></details>
-<h2>程式庫與部署目錄</h2>
-<article><div><b>模型平台</b><small>cball</small></div><div><a href="https://github.com/momonong/selfhost-models/tree/cball" target="_blank" rel="noopener">momonong/selfhost-models</a>模型 API、推論服務、管理工作台及主機版本監控。<code>/data/infrastructure/selfhost</code></div></article>
-<article><div><b>NeuroAI</b><small>main</small></div><div><a href="https://github.com/@@neuroai_repo@@/tree/main" target="_blank" rel="noopener">@@neuroai_repo@@</a><code>/data/infrastructure/standby-20261215/live.json</code>NeuroAI 保管個案與稿件，並執行說話者分離。轉錄與單段重辨識透過 Docker 私網使用 Selfhost 的 All19。Gemma 已接入，自動文字校稿維持關閉。</div></article>
-<article><div><b>AD System</b></div><div><a href="https://github.com/@@ad_repo@@" target="_blank" rel="noopener">@@ad_repo@@</a><code>@@ad_path@@</code></div></article>
-<article><div><b>LexiLight</b></div><div>部署映像 momonong/lexilight。原始碼儲存庫尚未核實。</div></article>
+<div id="pathSection" hidden>
+<h2>程式庫與部署目錄</h2><div id="repos"></div>
 <h2>資料與維運目錄</h2><div id="dirs"></div>
+</div>
 </section>

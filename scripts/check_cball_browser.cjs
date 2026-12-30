@@ -6,6 +6,7 @@ const path = require('node:path');
 const {chromium} = require('playwright');
 
 const pageFile = fs.readFileSync(process.argv[2]);
+const record = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const wav = path.resolve(__dirname, '../deploy/cball/workstation/check.wav');
 const origin = 'https://studio.test';
 const voice = {
@@ -37,6 +38,11 @@ async function check(browser) {
   page.on('pageerror', e => errors.push(e.name));
   await page.addInitScript(() => {
     window.writes = [];
+    const interval = window.setInterval;
+    window.setInterval=(callback,delay,...args)=>{
+      if(delay===60000)window.minuteTick=callback;
+      return interval(callback,delay,...args);
+    };
     Object.defineProperty(navigator, 'clipboard', {value:{writeText:async t => window.writes.push(t)}});
   });
   async function handle(route) {
@@ -74,7 +80,9 @@ async function check(browser) {
       management.revision++;
       return send({data:management});
     }
+    if (p === '/selfhost/inventory' && mode==='no-report') return send({},503);
     if (p === '/selfhost/inventory') return send({
+      architecture:mode==='bad-record'?{state:'unavailable'}:record,
       time:Date.now()/1000 - (mode==='old' ? 500 : 0), projects:{'cball-selfhost':[6,6]},
       images:Object.fromEntries(['asr','llm','llama','cball-gateway','portal','proxy'].map(k=>['cball-selfhost/'+k,['sample','running']])),
       versions:{'neuroai':{
@@ -232,6 +240,11 @@ async function check(browser) {
   assert.equal(await page.evaluate(()=>window.writes.length),2);
   await click('copyOps');
   assert.match(await copied(),/NeuroAI Core.*有新版可更新/);
+  assert.match(await copied(),/RTX 5090/);
+  assert.ok((await copied()).includes(record.revision));
+  assert.doesNotMatch(await copied(),/ad-system|轉送目標|live\.json|備份用途|預同步資料庫|維護組|\/srv\/apps/);
+  assert.match(await page.locator('#groups').innerText(),/cball-selfhost · 6 \/ 6/);
+  assert.equal(await page.locator('#repos a').first().getAttribute('href'),'https://github.com/momonong/selfhost-models/tree/cball');
   assert.doesNotMatch(await copied(),/PRIVATE_MARKER|Bearer\s+(?!API。)|cookie|192\.168\./i);
   for(const width of [1440,768,390,320]) {
     await page.setViewportSize({width,height:900});
@@ -289,7 +302,50 @@ async function check(browser) {
   mode='ok';
   await page.setViewportSize({width:1440,height:900});
   await page.locator('[data-page=connect]').click();
+  await wait('#architectureHint',record.revision);
+  const written=await page.evaluate(()=>window.writes.length);
+  await click('readArchitecture');
+  assert.equal(await page.evaluate(()=>window.writes.length),written);
+  assert.match(await page.locator('#docText').inputValue(),/RTX 5090/);
+  record.revision='123456789abc';
+  record.services.push(['New service','demo','/new-test/','/private/fixture','可分享']);
+  record.network.push(['INTERNAL','<b>PRIVATE_MARKER</b>','站內']);
+  record.changes.push(['2026-12-22','Demo team','Internal only','Confirmed']);
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await wait('#docPreview','/new-test/');
+  const refreshed=await page.locator('#docText').inputValue();
+  assert.match(refreshed,/123456789abc/);
+  assert.doesNotMatch(refreshed,/INTERNAL|PRIVATE_MARKER|Internal only|Demo team|\/private\/fixture/);
+  await click('closeDoc');
+  await click('copyArchitecture');
+  assert.equal(await copied(),refreshed);
+  await click('tabOps');
+  await wait('#groups','/new-test/');
+  await page.locator('.record-help summary').click();
+  await wait('#changes','Internal only');
+  assert.match(await page.locator('#changes article').first().innerText(),/Demo team/);
+  await page.locator('.record-help summary').click();
+  assert.match(await page.locator('#network').innerText(),/<b>PRIVATE_MARKER<\/b>/);
+  assert.equal(await page.locator('#network b').filter({hasText:'PRIVATE_MARKER'}).count(),0);
+  await click('copyOps');
+  assert.equal(await copied(),refreshed);
+  mode='bad-record';
+  await page.evaluate(()=>window.minuteTick());
+  await wait('#recordStamp','無法讀取');
+  assert.ok(await page.locator('#copyOps').isDisabled());
+  assert.equal(await page.locator('#groups').textContent(),'');
+  assert.match(await page.locator('#gpu').innerText(),/18000/);
+  assert.match(await version('backend').innerText(),/核對一致/);
+  mode='no-report';
+  await click('reloadOps');
+  await wait('#updated','讀取失敗');
+  assert.equal(await page.locator('#gpu').innerText(),'—');
+  mode='ok';
+  await page.locator('[data-page=connect]').click();
+  await wait('#architectureHint',record.revision);
+  console.log('PASS changing architecture, guide preview, both copy actions, private rows, errors and recovery');
   const copies=page.locator('#guides .guide-copy');
+  await copies.evaluateAll(buttons=>Promise.all(buttons.flatMap(b=>b.getAnimations().map(a=>a.finished))));
   const styles=await copies.evaluateAll(buttons=>buttons.map(b=>{
     const s=getComputedStyle(b);return [s.backgroundColor,s.color,s.borderColor].join(' ');
   }));

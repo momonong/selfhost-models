@@ -2,6 +2,12 @@
 
 正式入口為 [Selfhost](https://cball.computing.ncku.edu.tw/selfhost/)。管理員可以測試模型、編輯模型標籤及管理專案的 API Key。「工作站架構」提供服務、映像、目錄與資源的唯讀盤點。管理頁無法瀏覽主機檔案或操作容器。
 
+## 工作站架構維護
+
+**誰調整架構，誰更新現況並追加一筆變更紀錄。** 請先看[成員填寫規則及套用步驟](architecture-guide.md)和[Markdown 範本](architecture.example.md)。正式文件是 175 上的 `/data/infrastructure/selfhost/architecture.local.md`。首次導入需一併更新盤點程式與工作台，日後修改文件即可。
+
+「工作站架構」頁首分別標示文件日期、版號與主機盤點時間。「變更紀錄與填寫方式」可查看驗證歷史。「複製架構給 AI」與「接入 175 → 工作站架構」只提供標為「可分享」的指定欄位和部署版本。只在使用者按下複製時寫入剪貼簿。
+
 ## 175 的共用推論
 
 2026-12-20 完成轉錄系統切換。NeuroAI 保管個案、影音、排程、說話者分離、人工稿與匯出，Backend 和 Core 經 Docker 私網呼叫同一組 Selfhost worker。正式站以 `whisper-all19` 轉錄及提供單段建議。已接入 `gemma-3-12b-it`，轉錄預設維持人工校稿。原有兩個推論容器停用並保留供回復，狀態頁將它們與執行中的異常服務分開顯示。
@@ -26,7 +32,7 @@
 
 ## 重建及驗收
 
-1. 從本目錄複製 `site.example.json` 為 `site.local.json`，填入站點顯示名稱、兩個 repo 路徑與本機應用目錄。範例採示意值。僅用於管理頁文字與連結，不填帳密。專案及使用者標籤在管理頁維護，新登錄檔預設為空，升級時保留既有登錄檔。
+1. 從本目錄複製 `site.example.json` 為 `site.local.json`，填入站點顯示名稱、兩個 repo 路徑與本機應用目錄。範例採示意值。設定只用於初次產生架構文件與版本核對連結，不填帳密。正式架構文件已存在時不可重新初始化。專案及使用者標籤在管理頁維護，新登錄檔預設為空，升級時保留既有登錄檔。
 2. Windows 的設定腳本預設讀取 OpenSSH 別名 `cball-175`。若使用其他目標，在腳本旁的 `ssh-target.local` 寫一行既有 SSH 別名或 `user@host`。先依實驗室流程核對主機指紋。兩個本機設定檔及產生的 `workspace.html` 已由本目錄的 Git 忽略規則排除。
 3. 在 repo 根目錄執行 `uv run --locked python -B deploy/cball/workstation/build.py selfhost_models/cball_ui.html`。只將建置出的 `workspace.html` 用於登入後的工作台。若更新單檔掛載，需比對容器內實際內容。請保留帳戶、憑證、金鑰登錄檔及模型執行狀態。
 4. 執行下方的[更新前測試](#更新前測試)，包含代理驗收。驗證既有環境時，另確認登入前沒有管理權限、停用的舊模型不會自動啟動、標籤不會改變金鑰範圍。請勿對正式資料執行初始化腳本。
@@ -59,7 +65,7 @@
 
 ## 部署與版本
 
-本目錄是 selfhost-models 的 cball@d44783f 上新增的站點設定。程式部署至 /data/infrastructure/selfhost，帳戶雜湊、模型授權與執行狀態在 /data/services/selfhost，禁止提交或整份分享。原管理台由 build.py 從固定版本的 selfhost_models/cball_ui.html 加入本站導覽與登入。workspace.html 為產物。主機每分鐘執行 inventory.py，讀取指定 Compose 群組、映像 ID、SSD 和 GPU 用量，輸出固定欄位供管理頁唯讀掛載。
+本目錄是 selfhost-models 的 cball@d44783f 上新增的站點設定。程式部署至 /data/infrastructure/selfhost，帳戶雜湊、模型授權與執行狀態在 /data/services/selfhost，禁止提交或整份分享。原管理台由 build.py 從固定版本的 selfhost_models/cball_ui.html 加入本站導覽與登入。workspace.html 為產物。主機每分鐘執行 inventory.py，讀取架構文件、已登記 Compose 群組的容器數、指定服務的映像 ID、SSD 和 GPU 用量，輸出固定欄位供管理頁唯讀掛載。文件不改變受監控映像、健康檢查或版本基準。
 
 正式 Nginx 的 maintenance.conf 已加入 location.conf，由現有 front 網路轉送至 cball-console-175。獨立 Compose 專案 cball-selfhost 使用 cball-gateway、asr、llm、llama、portal、proxy 六個服務，不發布主機埠。網頁經 /selfhost/studio/ 取得伺服端授權。專案 API、網頁測試和 NeuroAI 私網入口分別由 proxy 指定通道，憑證不互通。私網入口為 `http://cball-gateway:8000/selfhost/v1`，僅限專屬容器網路與服務憑證。管理頁無權發放內部憑證。
 

@@ -1,7 +1,9 @@
 """Run CBALL's CPU tests and, by default, an offline browser and the isolated proxy."""
 import argparse
+import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -56,7 +58,7 @@ def check_proxy():
         args = [*common, "--network", "container:" + proxy, "--cap-drop", "ALL", "--memory", "512m",
                 "--env", "PYTHONPATH=/test", "--env", "PYTHONDONTWRITEBYTECODE=1",
                 "--env", "PYTHONOPTIMIZE=0", "--workdir", "/test"]
-        for directory in ("/auth", "/registry", "/run/cball", "/tmp"):
+        for directory in ("/auth", "/registry", "/run/cball", "/tmp", "/status"):
             args += ["--tmpfs", directory + ":rw,noexec,nosuid,size=8m,mode=0700"]
 
         # Mount only test inputs. The checkout can also contain private, untracked site files.
@@ -77,12 +79,16 @@ def check_browser():
     # Do not read workstation overrides, private account state or the operator's browser profile.
     with tempfile.TemporaryDirectory(prefix="cball-browser-") as test:
         folder = Path(test)
-        for name in ("build.py", "site.example.json", "admin.html", "admin.js", "overview.html",
+        for name in ("build.py", "site.example.json", "architecture.example.md", "admin.html", "admin.js", "overview.html",
                      "overview.js", "guides.js", "workstation.css", "health.js", "versions.js", "check.wav"):
             shutil.copyfile(STATION / name, folder / name)
-        subprocess.run([sys.executable, "-B", folder / "build.py", ROOT / "selfhost_models/cball_ui.html"],
+        subprocess.run([sys.executable, "-B", folder / "build.py", ROOT / "selfhost_models/cball_ui.html",
+                        "--init-architecture"],
                        cwd=folder, check=True, timeout=15)
-        subprocess.run(["node", ROOT / "scripts/check_cball_browser.cjs", folder / "workspace.html"],
+        record = runpy.run_path(str(STATION / "inventory.py"))["architecture"](folder / "architecture.local.md")
+        (folder / "architecture.json").write_text(json.dumps(record), encoding="utf-8")
+        subprocess.run(["node", ROOT / "scripts/check_cball_browser.cjs", folder / "workspace.html",
+                        folder / "architecture.json"],
                        cwd=ROOT, check=True, timeout=90)
 
 

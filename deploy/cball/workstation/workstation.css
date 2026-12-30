@@ -347,6 +347,15 @@ main>.line,#notice{max-width:1200px;margin:0 auto}
 #station .metric div{padding:16px;background:#f3f7f5;border-radius:10px}
 #station strong{font-size:1.25rem}
 #station summary{margin:16px 0}
+.station-stamps{display:flex;flex-wrap:wrap;gap:4px 20px;justify-content:space-between;margin-top:18px;color:var(--muted);font-size:.875rem;font-variant-numeric:tabular-nums}
+#recordStamp:not(.warn){color:var(--green);font-weight:600}
+#station #lastChange{margin:6px 0 0;overflow-wrap:anywhere}
+#station .record-help summary{cursor:pointer;color:var(--green);margin:0;padding:12px 0;min-height:44px;width:fit-content}
+#station .record-help p{font-size:.875rem;color:var(--muted)}
+#station .record-help code{display:inline}
+#station #network article{padding-block:10px}
+#repos a{display:block;width:fit-content;margin-bottom:4px}
+#connect #readArchitecture:disabled{color:var(--muted);cursor:default}
 /* Keep the native dialog and its form controls on the same colour scheme even in a dark browser host. */
 dialog{color-scheme:light;color:var(--ink);background:var(--surface);border-radius:16px;border:1px solid var(--line);overscroll-behavior:contain}
 dialog::backdrop{background:rgb(12 31 26 / 40%)}
